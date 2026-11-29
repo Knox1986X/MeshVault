@@ -71,8 +71,8 @@ impl ChunkCache {
     }
 
     fn insert(&mut self, key: String, val: Bytes) {
-        if self.map.contains_key(&key) {
-            self.map.insert(key, val);
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = val;
             return;
         }
         if self.order.len() >= self.cap {
@@ -299,10 +299,10 @@ impl MeshRouter {
     pub async fn store_incoming_chunk_blob(&self, key: &str, data: Bytes) -> Result<()> {
         let mut stored = 0usize;
         for b in self.backends.values() {
-            if b.provider_kind() == ProviderKind::LocalFs {
-                if b.put_blob(key, data.clone()).await.is_ok() {
-                    stored += 1;
-                }
+            if b.provider_kind() == ProviderKind::LocalFs
+                && b.put_blob(key, data.clone()).await.is_ok()
+            {
+                stored += 1;
             }
         }
         if stored == 0 {

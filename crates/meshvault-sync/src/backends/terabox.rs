@@ -279,6 +279,12 @@ impl StorageBackend for TeraBoxBackend {
             .await?
             .json()
             .await?;
+        if meta.errno.unwrap_or(0) != 0 {
+            return Err(SyncError::Backend(
+                self.id.clone(),
+                format!("TeraBox filemetas errno={:?}", meta.errno),
+            ));
+        }
         let dlink = meta
             .info
             .unwrap_or_default()

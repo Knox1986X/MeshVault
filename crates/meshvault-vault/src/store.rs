@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 
 use meshvault_crypto::{
     aead::{open_record, seal_record},
@@ -70,7 +71,7 @@ pub struct VaultSession {
     pending_ops: Vec<CrdtOp>,
     known_heads: Vec<[u8; 32]>,
     highest_seq_by_device: HashMap<Uuid, u64>,
-    db: Connection,
+    db: Mutex<Connection>,
 }
 
 impl VaultSession {
@@ -138,7 +139,7 @@ impl VaultSession {
             pending_ops: Vec::new(),
             known_heads: Vec::new(),
             highest_seq_by_device: HashMap::new(),
-            db,
+            db: Mutex::new(db),
         };
         Ok((session, recovery_code))
     }
@@ -205,7 +206,7 @@ impl VaultSession {
             pending_ops: Vec::new(),
             known_heads: Vec::new(),
             highest_seq_by_device: HashMap::new(),
-            db,
+            db: Mutex::new(db),
         };
         session.load_encrypted_state()?;
         Ok(session)
@@ -274,7 +275,8 @@ impl VaultSession {
     }
 
     fn load_encrypted_state(&mut self) -> Result<()> {
-        let mut stmt = self.db.prepare("SELECT id, ciphertext FROM encrypted_secrets")?;
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare("SELECT id, ciphertext FROM encrypted_secrets")?;
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
@@ -286,7 +288,7 @@ impl VaultSession {
             self.state.secrets.insert(entry.id, entry);
         }
 
-        let mut stmt_n = self.db.prepare("SELECT id, ciphertext FROM encrypted_nodes")?;
+        let mut stmt_n = db.prepare("SELECT id, ciphertext FROM encrypted_nodes")?;
         let rows_n = stmt_n.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
@@ -305,8 +307,7 @@ impl VaultSession {
         }
         self.state.move_log.sort_by_key(|m| m.ts);
 
-        let mut stmt_s = self
-            .db
+        let mut stmt_s = db
             .prepare("SELECT snapshot_id, device_id, seq_no FROM snapshot_history")?;
         let rows_s = stmt_s.query_map([], |row| {
             Ok((
@@ -362,8 +363,8 @@ impl VaultSession {
         &self,
         peer_seqs: &HashMap<Uuid, u64>,
     ) -> Result<Vec<SignedSnapshot>> {
-        let mut stmt = self
-            .db
+        let db = self.db.lock().unwrap();
+        let mut stmt = db
             .prepare("SELECT json_data FROM snapshot_blobs ORDER BY seq_no ASC")?;
         let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
         let mut out = Vec::new();
@@ -388,7 +389,7 @@ impl VaultSession {
             let pt = serde_json::to_vec(stored)?;
             let aad = format!("mv:v1:secret:{id}");
             let ct = seal_record(&self.subkeys.k_vault_db, aad.as_bytes(), &pt)?;
-            self.db.execute(
+            self.db.lock().unwrap().execute(
                 "INSERT OR REPLACE INTO encrypted_secrets (id, ciphertext) VALUES (?1, ?2)",
                 params![id.to_string(), ct],
             )?;
@@ -405,7 +406,7 @@ impl VaultSession {
             let pt = serde_json::to_vec(stored)?;
             let aad = format!("mv:v1:node:{id}");
             let ct = seal_record(&self.subkeys.k_vault_db, aad.as_bytes(), &pt)?;
-            self.db.execute(
+            self.db.lock().unwrap().execute(
                 "INSERT OR REPLACE INTO encrypted_nodes (id, ciphertext) VALUES (?1, ?2)",
                 params![id.to_string(), ct],
             )?;
@@ -465,12 +466,13 @@ impl VaultSession {
         self.highest_seq_by_device.insert(dev_id, next_seq);
         self.known_heads = vec![snap_id];
         self.pending_ops.clear();
-        self.db.execute(
+        let db = self.db.lock().unwrap();
+        db.execute(
             "INSERT OR REPLACE INTO snapshot_history (snapshot_id, device_id, seq_no) VALUES (?1, ?2, ?3)",
             params![snap_id_hex, dev_id.to_string(), next_seq as i64],
         )?;
         let snap_json = serde_json::to_vec(&snap)?;
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO snapshot_blobs (snapshot_id, device_id, seq_no, json_data) VALUES (?1, ?2, ?3, ?4)",
             params![snap_id_hex, dev_id.to_string(), next_seq as i64, snap_json],
         )?;
@@ -558,11 +560,12 @@ impl VaultSession {
         }
 
         // Persist merged state to SQLite
+        let db = self.db.lock().unwrap();
         for (id, entry) in &self.state.secrets {
             let pt = serde_json::to_vec(entry)?;
             let aad_s = format!("mv:v1:secret:{id}");
             let ct = seal_record(&self.subkeys.k_vault_db, aad_s.as_bytes(), &pt)?;
-            self.db.execute(
+            db.execute(
                 "INSERT OR REPLACE INTO encrypted_secrets (id, ciphertext) VALUES (?1, ?2)",
                 params![id.to_string(), ct],
             )?;
@@ -571,7 +574,7 @@ impl VaultSession {
             let pt = serde_json::to_vec(node)?;
             let aad_n = format!("mv:v1:node:{id}");
             let ct = seal_record(&self.subkeys.k_vault_db, aad_n.as_bytes(), &pt)?;
-            self.db.execute(
+            db.execute(
                 "INSERT OR REPLACE INTO encrypted_nodes (id, ciphertext) VALUES (?1, ?2)",
                 params![id.to_string(), ct],
             )?;
@@ -582,12 +585,12 @@ impl VaultSession {
         if !self.known_heads.contains(&expected_hash) {
             self.known_heads.push(expected_hash);
         }
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO snapshot_history (snapshot_id, device_id, seq_no) VALUES (?1, ?2, ?3)",
             params![snap.snapshot_id_hex, snap.device_id.to_string(), snap.seq_no as i64],
         )?;
         let snap_json = serde_json::to_vec(snap)?;
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO snapshot_blobs (snapshot_id, device_id, seq_no, json_data) VALUES (?1, ?2, ?3, ?4)",
             params![snap.snapshot_id_hex, snap.device_id.to_string(), snap.seq_no as i64, snap_json],
         )?;
@@ -622,7 +625,8 @@ impl VaultSession {
             .any(|d| d.device_id == device.device_id)
         {
             self.header.enrolled_devices.push(device);
-            Self::persist_metadata(&self.db, &self.header, &self.local_device, &self.subkeys)?;
+            let db = self.db.lock().unwrap();
+            Self::persist_metadata(&db, &self.header, &self.local_device, &self.subkeys)?;
         }
         Ok(())
     }
@@ -640,7 +644,8 @@ impl VaultSession {
         self.header.salt_hex = hex::encode(new_salt);
         self.header.envelopes.retain(|e| e.label != "master");
         self.header.envelopes.push(new_env);
-        Self::persist_metadata(&self.db, &self.header, &self.local_device, &self.subkeys)?;
+        let db = self.db.lock().unwrap();
+        Self::persist_metadata(&db, &self.header, &self.local_device, &self.subkeys)?;
         Ok(())
     }
 
@@ -664,7 +669,8 @@ impl VaultSession {
         self.signing_key = signing_key;
         self.clock = HlcClock::new(node_id);
         self.header.enrolled_devices.push(enrolled.clone());
-        Self::persist_metadata(&self.db, &self.header, &self.local_device, &self.subkeys)?;
+        let db = self.db.lock().unwrap();
+        Self::persist_metadata(&db, &self.header, &self.local_device, &self.subkeys)?;
         Ok(enrolled)
     }
 }

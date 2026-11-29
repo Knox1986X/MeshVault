@@ -38,8 +38,6 @@ struct DropboxTokenResp {
 
 #[derive(Deserialize)]
 struct DropboxFileMeta {
-    name: String,
-    path_display: Option<String>,
     size: Option<u64>,
     content_hash: Option<String>,
 }

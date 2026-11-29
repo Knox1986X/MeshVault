@@ -14,7 +14,7 @@ use tokio::sync::{oneshot, Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::{
-    backend::{ProviderKind, StorageBackend},
+    backend::ProviderKind,
     error::{Result, SyncError},
     mesh::{MeshRouter, StorageTier},
 };
@@ -586,7 +586,7 @@ async fn read_frame_item(stream: &mut TcpStream, keys: &mut P2pSessionKeys) -> R
         .await
         .map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     let total = u32::from_le_bytes(len_buf) as usize;
-    if total < 24 || total > MAX_DATA_FRAME {
+    if !(24..=MAX_DATA_FRAME).contains(&total) {
         return Err(SyncError::Backend("p2p".into(), "invalid encrypted frame len".into()));
     }
     let mut nonce = [0u8; 24];
