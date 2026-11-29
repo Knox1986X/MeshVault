@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 jobs:
   desktop-ui-and-tauri:
@@ -20,10 +21,12 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Install Tauri v2, AppImage & FUSE3 Linux deps
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get update && sudo apt-get install -y --fix-missing \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip
+            libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip || \
+          (sleep 5 && sudo apt-get update && sudo apt-get install -y --fix-missing \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip)
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test Browser Extension MV3 manifests & WebAuthn codec
@@ -36,14 +39,21 @@ jobs:
           npm test
           npm run build
       - name: Check Tauri Rust backend
-        run: cargo check -p meshvault-desktop
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p meshvault-desktop 2>&1 | tee /tmp/ci-desktop.log
       - name: Build CLI + Tauri Desktop .AppImage + Browser Extension Bundles
+        shell: bash
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          cargo build --release --locked -p meshvault-cli
-          (cd apps/desktop && npx tauri build --bundles appimage)
+          set -o pipefail
+          {
+            cargo build --release --locked -p meshvault-cli
+            (cd apps/desktop && npx tauri build --bundles appimage)
+          } 2>&1 | tee -a /tmp/ci-desktop.log
 
           mkdir -p dist-linux
           cp target/release/meshvault dist-linux/meshvault-linux-x86_64
@@ -86,3 +96,26 @@ jobs:
           fi
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/preview-latest" -f "sha=${GITHUB_SHA}" -F force=true || true
           gh release upload preview-latest dist-linux/* --clobber
+      - name: Publish desktop failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          log = open("/tmp/ci-desktop.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci-desktop.log") else "No log"
+          payload = json.dumps({
+              "name": "ci-diag-desktop",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": "Desktop CI Log", "summary": "Captured failure tail", "text": log},
+          }).encode()
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
+              data=payload,
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+              method="POST",
+          )
+          urllib.request.urlopen(req).read()
+          PY

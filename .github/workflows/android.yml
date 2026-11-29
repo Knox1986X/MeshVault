@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 jobs:
   android-ffi-and-apk:
@@ -39,28 +40,32 @@ jobs:
               export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
             fi
           fi
-          bash apps/android/scripts/build-rust-ffi.sh
+          bash apps/android/scripts/build-rust-ffi.sh 2>&1 | tee /tmp/ci-android.log
       - name: Run JVM Unit Tests & Build Signed Installable Android APKs
         working-directory: apps/android
+        shell: bash
         run: |
-          KEYSTORE_PASS=$(openssl rand -hex 24)
-          keytool -genkeypair -v \
-            -keystore /tmp/meshvault-preview.p12 \
-            -storetype PKCS12 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 3650 \
-            -alias meshvault \
-            -storepass "$KEYSTORE_PASS" \
-            -keypass "$KEYSTORE_PASS" \
-            -dname "CN=MeshVault Preview, O=MeshVault"
+          set -o pipefail
+          {
+            KEYSTORE_PASS=$(openssl rand -hex 24)
+            keytool -genkeypair -v \
+              -keystore /tmp/meshvault-preview.p12 \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -alias meshvault \
+              -storepass "$KEYSTORE_PASS" \
+              -keypass "$KEYSTORE_PASS" \
+              -dname "CN=MeshVault Preview, O=MeshVault"
 
-          export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-preview.p12
-          export MESHVAULT_KEYSTORE_PASS="$KEYSTORE_PASS"
-          export MESHVAULT_KEY_ALIAS=meshvault
-          export MESHVAULT_KEY_PASS="$KEYSTORE_PASS"
+            export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-preview.p12
+            export MESHVAULT_KEYSTORE_PASS="$KEYSTORE_PASS"
+            export MESHVAULT_KEY_ALIAS=meshvault
+            export MESHVAULT_KEY_PASS="$KEYSTORE_PASS"
 
-          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+            gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+          } 2>&1 | tee -a /tmp/ci-android.log
 
           mkdir -p "${GITHUB_WORKSPACE}/dist-android"
           cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-debug.apk"
@@ -86,3 +91,26 @@ jobs:
               --notes "Automated zero-knowledge builds from CI (Linux AppImage, CLI, Chromium/Firefox MV3 extensions, and Android APK)." || sleep 3
           fi
           gh release upload preview-latest dist-android/* --clobber
+      - name: Publish android failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          log = open("/tmp/ci-android.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci-android.log") else "No log"
+          payload = json.dumps({
+              "name": "ci-diag-android",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": "Android CI Log", "summary": "Captured failure tail", "text": log},
+          }).encode()
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
+              data=payload,
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+              method="POST",
+          )
+          urllib.request.urlopen(req).read()
+          PY

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   verify-spec-vectors:
@@ -31,9 +32,42 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        run: cargo fmt --all --check
-      - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Run workspace unit & integration tests
-        run: cargo test --all-targets
+      - name: Check formatting, Clippy & tests
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            echo "=== CARGO CLIPPY ==="
+            cargo clippy --all-targets -- -D warnings
+            echo "=== CARGO TEST ==="
+            cargo test --all-targets
+            echo "=== CARGO FMT CHECK ==="
+            cargo fmt --all --check
+          } 2>&1 | tee /tmp/ci.log
+      - name: Publish failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo fmt --all >/dev/null 2>&1 || true
+          git diff | gzip -9 | base64 -w 0 > /tmp/fmt.b64 || true
+          python3 - <<'PY'
+          import json, os, urllib.request
+          b64 = open("/tmp/fmt.b64").read().strip() if os.path.exists("/tmp/fmt.b64") else ""
+          log = open("/tmp/ci.log", errors="replace").read()[-25000:] if os.path.exists("/tmp/ci.log") else "No log"
+          text = f"FMT_PATCH_BEGIN\n{b64}\nFMT_PATCH_END\n\n{log}"[:60000]
+          payload = json.dumps({
+              "name": "ci-diag-rust",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": "Rust CI Log", "summary": "Captured failure tail", "text": text},
+          }).encode()
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
+              data=payload,
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+              method="POST",
+          )
+          urllib.request.urlopen(req).read()
+          PY
