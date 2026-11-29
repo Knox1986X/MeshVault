@@ -336,6 +336,9 @@ impl RecoveryKey {
         if raw.len() != 34 {
             return Err(CryptoError::InvalidRecoveryKey);
         }
+        if bit_count > 0 && (bits & ((1u64 << bit_count) - 1)) != 0 {
+            return Err(CryptoError::InvalidRecoveryKey);
+        }
         let mut key = [0u8; 32];
         key.copy_from_slice(&raw[..32]);
         let expected_chk = blake3::hash(&key);
