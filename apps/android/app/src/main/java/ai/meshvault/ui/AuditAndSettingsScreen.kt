@@ -1,5 +1,8 @@
 package ai.meshvault.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -92,6 +95,9 @@ fun AuditAndSettingsScreen(
     var downloadingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
+
+    val prefs = remember { context.getSharedPreferences("meshvault_prefs", Context.MODE_PRIVATE) }
+    var lastCrashTrace by remember { mutableStateOf(prefs.getString("last_crash_trace", null)) }
 
     Column(
         modifier = Modifier
@@ -390,6 +396,41 @@ fun AuditAndSettingsScreen(
                     Icon(Icons.Default.CleaningServices, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Освободить память (проверено облачным кворумом)")
+                }
+            }
+        }
+
+        lastCrashTrace?.let { trace ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF281217)),
+                border = BorderStroke(1.dp, Color(0xFFFCA5A5).copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Журнал последнего сбоя", fontWeight = FontWeight.Bold, color = Color(0xFFFCA5A5))
+                    Text(
+                        trace.lines().take(12).joinToString("\n"),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFFEE2E2)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("MeshVault Crash Trace", trace))
+                                onMessage("Лог сбоя скопирован")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Копировать лог") }
+                        OutlinedButton(
+                            onClick = {
+                                prefs.edit().remove("last_crash_trace").apply()
+                                lastCrashTrace = null
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Очистить") }
+                    }
                 }
             }
         }

@@ -12,8 +12,8 @@ android {
         applicationId = "ai.meshvault"
         minSdk = 28
         targetSdk = 35
-        versionCode = (project.findProperty("meshvaultVersionCode")?.toString()?.toIntOrNull()) ?: 3
-        versionName = "0.3.0"
+        versionCode = (project.findProperty("meshvaultVersionCode")?.toString()?.toIntOrNull()) ?: 4
+        versionName = "0.3.1"
 
         val gitSha = (project.findProperty("meshvaultGitSha")?.toString())
             ?: System.getenv("GITHUB_SHA")?.take(8)

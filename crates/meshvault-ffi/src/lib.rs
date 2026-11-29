@@ -842,6 +842,20 @@ impl MeshVaultHandle {
         })
     }
 
+    /// Reads file contents directly on the Rust side to avoid passing large ByteArrays across JNI/JNA.
+    pub fn ingest_media_from_file(
+        &self,
+        name: String,
+        mime_type: String,
+        file_path: String,
+        micro_thumb_b64: Option<String>,
+        parent_id: Option<String>,
+    ) -> Result<String, FfiError> {
+        let data = std::fs::read(&file_path)
+            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+        self.ingest_media_into_folder(name, mime_type, data, micro_thumb_b64, parent_id)
+    }
+
     /// Range-seekable decrypted media reader for Android `Media3 ExoPlayer` (`VaultMediaDataSource`).
     pub fn read_media_range(
         &self,
@@ -1184,15 +1198,30 @@ mod tests {
             )
             .unwrap();
 
+        let tmp_file = dir.path().join("notes.txt");
+        let write_res = std::fs::write(&tmp_file, b"hello test");
+        write_res.unwrap();
+        let file_path_str = tmp_file.to_string_lossy().into_owned();
+        let doc_id = handle
+            .ingest_media_from_file(
+                "notes.txt".into(),
+                "text/plain".into(),
+                file_path_str,
+                None,
+                Some(leaf_folder),
+            )
+            .unwrap();
+        assert!(!doc_id.is_empty());
+
         let items = handle.list_media().unwrap();
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 4);
         let vacation = items.iter().find(|i| i.name == "Vacation").unwrap();
         assert_eq!(vacation.kind, "Folder");
         let expected_thumb = Some("data:image/webp;base64,ROME");
         let expected_id = Some(photo_id.as_str());
         assert_eq!(vacation.cover_thumb_b64.as_deref(), expected_thumb);
         assert_eq!(vacation.cover_asset_id.as_deref(), expected_id);
-        assert_eq!(vacation.media_count, 1);
+        assert_eq!(vacation.media_count, 2);
 
         let res = handle.generate_ssh_key("Homelab".into(), "root".into());
         let ssh_id = res.unwrap();
@@ -1201,7 +1230,7 @@ mod tests {
         assert!(handle.list_secrets().unwrap().is_empty());
 
         let deleted = handle.delete_media_node(vacation.id.clone()).unwrap();
-        assert_eq!(deleted, 3);
+        assert_eq!(deleted, 4);
         assert!(handle.list_media().unwrap().is_empty());
     }
 }

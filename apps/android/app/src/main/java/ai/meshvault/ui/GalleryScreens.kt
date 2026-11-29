@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -128,6 +129,7 @@ fun EncryptedGalleryTab(
     var hideOriginalsOnImport by remember { mutableStateOf(true) }
 
     var importProgress by remember { mutableStateOf<ImportProgress?>(null) }
+    var lastImportError by remember { mutableStateOf<String?>(null) }
     var selectedItem by remember { mutableStateOf<FfiMediaItem?>(null) }
     var folderToDelete by remember { mutableStateOf<FfiMediaItem?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -169,11 +171,15 @@ fun EncryptedGalleryTab(
 
     fun finishImport(res: ImportBatchResult) {
         importProgress = null
+        if (res.errors.isNotEmpty()) {
+            lastImportError = res.errors.take(4).joinToString("\n")
+        }
         onChanged()
         val parts = buildList {
             add("Зашифровано: ${res.importedFiles}")
             if (res.foldersCreated > 0) add("папок: ${res.foldersCreated}")
             if (res.deletedOriginals > 0) add("удалено оригиналов: ${res.deletedOriginals}")
+            if (res.failedCount > 0) add("ошибок: ${res.failedCount}")
         }
         onMessage(res.undeletableNote ?: parts.joinToString(" • "))
         if (res.pendingMediaStoreDeleteUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -189,52 +195,74 @@ fun EncryptedGalleryTab(
         }
     }
 
-    val pickVisualMediaLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(50)
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    fun runUriImport(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        lastImportError = null
         scope.launch {
-            val res = MediaImporter.importSelectedUris(
-                context = context,
-                uris = uris,
-                targetParentId = currentFolderId,
-                deleteOriginals = hideOriginalsOnImport,
-                onProgress = { importProgress = it }
-            )
-            finishImport(res)
+            try {
+                val res = MediaImporter.importSelectedUris(
+                    context = context,
+                    uris = uris,
+                    targetParentId = currentFolderId,
+                    deleteOriginals = hideOriginalsOnImport,
+                    onProgress = { importProgress = it }
+                )
+                finishImport(res)
+            } catch (t: Throwable) {
+                val msg = "Ошибка импорта: ${t.message ?: t.javaClass.simpleName}"
+                lastImportError = msg
+                onMessage(msg)
+            } finally {
+                importProgress = null
+            }
         }
+    }
+
+    fun runTreeImport(treeUri: Uri?) {
+        if (treeUri == null) return
+        lastImportError = null
+        scope.launch {
+            try {
+                val res = MediaImporter.importDirectoryTree(
+                    context = context,
+                    treeUri = treeUri,
+                    baseParentId = currentFolderId,
+                    deleteOriginals = hideOriginalsOnImport,
+                    onProgress = { importProgress = it }
+                )
+                finishImport(res)
+            } catch (t: Throwable) {
+                val msg = "Ошибка импорта папки: ${t.message ?: t.javaClass.simpleName}"
+                lastImportError = msg
+                onMessage(msg)
+            } finally {
+                importProgress = null
+            }
+        }
+    }
+
+    val pickVisualMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(safeMaxPickItems())
+    ) { uris ->
+        runUriImport(uris)
     }
 
     val pickDocumentsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val res = MediaImporter.importSelectedUris(
-                context = context,
-                uris = uris,
-                targetParentId = currentFolderId,
-                deleteOriginals = hideOriginalsOnImport,
-                onProgress = { importProgress = it }
-            )
-            finishImport(res)
-        }
+        runUriImport(uris)
+    }
+
+    val pickFallbackContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        runUriImport(uris)
     }
 
     val pickFolderTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
-        if (treeUri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val res = MediaImporter.importDirectoryTree(
-                context = context,
-                treeUri = treeUri,
-                baseParentId = currentFolderId,
-                deleteOriginals = hideOriginalsOnImport,
-                onProgress = { importProgress = it }
-            )
-            finishImport(res)
-        }
+        runTreeImport(treeUri)
     }
 
     val visibleItems = remember(media, currentFolderId, searchQuery, kindFilter) {
@@ -283,11 +311,22 @@ fun EncryptedGalleryTab(
                     ) {
                         Button(
                             onClick = {
-                                pickVisualMediaLauncher.launch(
-                                    PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                lastImportError = null
+                                runCatching {
+                                    pickVisualMediaLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                        )
                                     )
-                                )
+                                }.onFailure { err ->
+                                    runCatching {
+                                        pickFallbackContentLauncher.launch("*/*")
+                                    }.onFailure { err2 ->
+                                        val msg = "Не удалось открыть выбор фото/видео: ${err2.message ?: err.message ?: err.javaClass.simpleName}"
+                                        lastImportError = msg
+                                        onMessage(msg)
+                                    }
+                                }
                             },
                             enabled = importProgress == null,
                             modifier = Modifier.weight(1f),
@@ -299,7 +338,16 @@ fun EncryptedGalleryTab(
                         }
 
                         OutlinedButton(
-                            onClick = { pickFolderTreeLauncher.launch(null) },
+                            onClick = {
+                                lastImportError = null
+                                runCatching {
+                                    pickFolderTreeLauncher.launch(null)
+                                }.onFailure { err ->
+                                    val msg = "Выбор папок недоступен в этой прошивке (${err.message ?: err.javaClass.simpleName}). Используйте «Файлы» и «Новая папка»."
+                                    lastImportError = msg
+                                    onMessage(msg)
+                                }
+                            },
                             enabled = importProgress == null,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
@@ -316,7 +364,18 @@ fun EncryptedGalleryTab(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                pickDocumentsLauncher.launch(arrayOf("image/*", "video/*", "application/pdf"))
+                                lastImportError = null
+                                runCatching {
+                                    pickDocumentsLauncher.launch(arrayOf("*/*"))
+                                }.onFailure { err ->
+                                    runCatching {
+                                        pickFallbackContentLauncher.launch("*/*")
+                                    }.onFailure { err2 ->
+                                        val msg = "Не удалось открыть выбор файлов: ${err2.message ?: err.message ?: err.javaClass.simpleName}"
+                                        lastImportError = msg
+                                        onMessage(msg)
+                                    }
+                                }
                             },
                             enabled = importProgress == null,
                             modifier = Modifier.weight(1f),
@@ -381,7 +440,33 @@ fun EncryptedGalleryTab(
             }
         }
 
-        // 2. Live Import Progress
+        // 2. Live Import Progress & Error Banner
+        lastImportError?.let { errText ->
+            item(span = { GridItemSpan(2) }) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1218)),
+                    border = BorderStroke(1.dp, Color(0xFFFCA5A5).copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFCA5A5))
+                        Text(
+                            errText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFEE2E2),
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { lastImportError = null }) { Text("✕") }
+                    }
+                }
+            }
+        }
+
         importProgress?.let { prog ->
             item(span = { GridItemSpan(2) }) {
                 Card(
@@ -549,9 +634,15 @@ fun EncryptedGalleryTab(
                         val clean = folderName.trim()
                         showCreateFolderDialog = false
                         scope.launch {
-                            VaultRepository.ensureMediaFolder(currentFolderId, listOf(clean))
-                            onChanged()
-                            onMessage("Создана папка «$clean»")
+                            runCatching {
+                                VaultRepository.ensureMediaFolder(currentFolderId, listOf(clean))
+                                onChanged()
+                                onMessage("Создана папка «$clean»")
+                            }.onFailure { err ->
+                                val msg = "Ошибка создания папки: ${err.message ?: err.javaClass.simpleName}"
+                                lastImportError = msg
+                                onMessage(msg)
+                            }
                         }
                     }
                 ) { Text("Создать") }
@@ -575,9 +666,15 @@ fun EncryptedGalleryTab(
                 Button(onClick = {
                     folderToDelete = null
                     scope.launch {
-                        val deleted = VaultRepository.deleteMediaNode(dir.id)
-                        onChanged()
-                        onMessage("Удалено объектов из сейфа: $deleted")
+                        runCatching {
+                            val deleted = VaultRepository.deleteMediaNode(dir.id)
+                            onChanged()
+                            onMessage("Удалено объектов из сейфа: $deleted")
+                        }.onFailure { err ->
+                            val msg = "Ошибка удаления: ${err.message ?: err.javaClass.simpleName}"
+                            lastImportError = msg
+                            onMessage(msg)
+                        }
                     }
                 }) { Text("Удалить") }
             },
@@ -953,7 +1050,10 @@ private fun FullscreenMediaViewerDialog(
                             color = Color(0xFF94A3B8)
                         )
                     }
-                    IconButton(onClick = { exportLauncher.launch(currentItem.name) }) {
+                    IconButton(onClick = {
+                        runCatching { exportLauncher.launch(currentItem.name) }
+                            .onFailure { onExportResult("Не удалось открыть выбор сохранения: ${it.message}") }
+                    }) {
                         Icon(Icons.Default.Download, contentDescription = "Экспорт копии", tint = Color.White)
                     }
                     IconButton(onClick = { confirmDelete = true }) {
@@ -1083,8 +1183,12 @@ private fun FullscreenMediaViewerDialog(
                 Button(onClick = {
                     confirmDelete = false
                     scope.launch {
-                        VaultRepository.deleteMediaNode(currentItem.id)
-                        onDeleted(currentItem.id)
+                        runCatching {
+                            VaultRepository.deleteMediaNode(currentItem.id)
+                            onDeleted(currentItem.id)
+                        }.onFailure { err ->
+                            onExportResult("Ошибка удаления: ${err.message ?: err.javaClass.simpleName}")
+                        }
                     }
                 }) { Text("Удалить") }
             },
@@ -1093,6 +1197,19 @@ private fun FullscreenMediaViewerDialog(
             }
         )
     }
+}
+
+private fun safeMaxPickItems(): Int {
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                android.os.ext.SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
+        ) {
+            MediaStore.getPickImagesMaxLimit().coerceAtLeast(2)
+        } else {
+            50
+        }
+    }.getOrDefault(50)
 }
 
 private fun formatKiB(bytes: Long): String {

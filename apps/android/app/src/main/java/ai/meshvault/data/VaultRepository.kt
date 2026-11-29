@@ -141,6 +141,13 @@ object VaultRepository {
             h.ensureMediaFolder(parentId, pathSegments)
         }
 
+    suspend fun ensureLocalBackend(context: Context) = withContext(Dispatchers.IO) {
+        val h = handle ?: return@withContext
+        runCatching {
+            h.addLocalBackend("android_local", mirrorDir(context).absolutePath)
+        }
+    }
+
     suspend fun ingestMediaBytes(
         name: String,
         mimeType: String,
@@ -155,8 +162,19 @@ object VaultRepository {
         microThumbB64: String?,
         parentId: String?
     ): String = withContext(Dispatchers.IO) {
-        val h = requireNotNull(handle) { "Vault is locked" }
+        val h = requireNotNull(handle) { "Сейф заблокирован — разблокируйте MeshVault" }
         h.ingestMediaIntoFolder(name, mimeType, bytes, microThumbB64, parentId)
+    }
+
+    suspend fun ingestMediaFromFile(
+        name: String,
+        mimeType: String,
+        filePath: String,
+        microThumbB64: String?,
+        parentId: String?
+    ): String = withContext(Dispatchers.IO) {
+        val h = requireNotNull(handle) { "Сейф заблокирован — разблокируйте MeshVault" }
+        h.ingestMediaFromFile(name, mimeType, filePath, microThumbB64, parentId)
     }
 
     suspend fun deleteMediaNode(nodeId: String): Int = withContext(Dispatchers.IO) {

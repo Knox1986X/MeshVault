@@ -1,6 +1,7 @@
 package ai.meshvault
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -28,6 +29,8 @@ import androidx.fragment.app.FragmentActivity
 import ai.meshvault.data.VaultRepository
 import ai.meshvault.passkey.PasskeyRequestParser
 import ai.meshvault.ui.MeshVaultApp
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.security.MessageDigest
 
 class MainActivity : FragmentActivity() {
@@ -35,12 +38,16 @@ class MainActivity : FragmentActivity() {
     companion object {
         const val EXTRA_CREDENTIAL_SECRET_ID = "ai.meshvault.extra.CREDENTIAL_SECRET_ID"
         const val EXTRA_CREATE_CREDENTIAL_FLOW = "ai.meshvault.extra.CREATE_CREDENTIAL_FLOW"
+        @Volatile
+        private var crashHandlerInstalled = false
     }
 
     private var incomingUri by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashRecorder()
+        cleanStaleImportTempFiles()
         // Prevent screenshots & recent-apps thumbnail leaks of decrypted passwords/media
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
@@ -259,5 +266,35 @@ class MainActivity : FragmentActivity() {
             "android:${callingAppInfo.packageName}"
         }
         return nativeOrigin to null
+    }
+
+    private fun installCrashRecorder() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val appCtx = applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                PrintWriter(sw).use { pw ->
+                    pw.println("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.GIT_SHA})")
+                    pw.println("Thread: ${thread.name}")
+                    throwable.printStackTrace(pw)
+                }
+                val text = sw.toString().take(12_000)
+                appCtx.getSharedPreferences("meshvault_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("last_crash_trace", text)
+                    .commit()
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun cleanStaleImportTempFiles() {
+        runCatching {
+            cacheDir.listFiles { f -> f.name.startsWith("mv_import_") && f.name.endsWith(".tmp") }
+                ?.forEach { it.delete() }
+        }
     }
 }
