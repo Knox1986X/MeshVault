@@ -632,8 +632,9 @@ async fn main() -> Result<()> {
                         bail!("SAS verification aborted by user");
                     }
                 }
-                if parsed.vault_id.to_ascii_lowercase()
-                    != vault.header.vault_id.to_string().to_ascii_lowercase()
+                if !parsed
+                    .vault_id
+                    .eq_ignore_ascii_case(&vault.header.vault_id.to_string())
                 {
                     println!("Warning: remote URI reported vault {}, local is {}", parsed.vault_id, vault.header.vault_id);
                 }

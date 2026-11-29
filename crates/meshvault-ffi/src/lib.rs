@@ -277,6 +277,7 @@ impl MeshVaultHandle {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_login(
         &self,
         id: Option<String>,
