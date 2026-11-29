@@ -295,6 +295,8 @@ class MainActivity : FragmentActivity() {
         runCatching {
             cacheDir.listFiles { f -> f.name.startsWith("mv_import_") && f.name.endsWith(".tmp") }
                 ?.forEach { it.delete() }
+            java.io.File(cacheDir, "qr_capture").listFiles()?.forEach { it.delete() }
+            java.io.File(cacheDir, "vault_backups").listFiles()?.forEach { it.delete() }
         }
     }
 }

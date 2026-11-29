@@ -1,6 +1,7 @@
+use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use meshvault_crypto::keys::{Argon2Params, generate_secure_password};
+use meshvault_crypto::keys::{Argon2Params, generate_passphrase, generate_secure_password};
 use meshvault_sync::{
     DropboxBackend, DropboxConfig, GoogleDriveBackend, GoogleDriveConfig, LocalFsBackend,
     MeshRouter, P2pListenerHandle, ReplicationPolicy, S3Backend, S3Config, StorageTier,
@@ -9,8 +10,8 @@ use meshvault_sync::{
 };
 use meshvault_vault::{
     crdt::{LwwField, MediaKind, SecretEntry, SecretItemKind, UriMatchMode, UriRule, VaultNode},
+    estimate_password_entropy, parse_totp_input,
     store::{EnrolledDevice, VaultSession},
-    totp::TotpConfig,
 };
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
 use uuid::Uuid;
@@ -133,6 +134,21 @@ pub struct FfiP2pSyncReport {
     pub transferred_chunks: u32,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCsvImportReport {
+    pub imported_count: u32,
+    pub skipped_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiTotpParsed {
+    pub secret_base32: String,
+    pub period: u64,
+    pub digits: u32,
+    pub issuer: Option<String>,
+    pub account: Option<String>,
+}
+
 #[derive(uniffi::Object)]
 pub struct MeshVaultHandle {
     runtime: tokio::runtime::Runtime,
@@ -223,6 +239,32 @@ pub fn open_vault_recovery(
 #[uniffi::export]
 pub fn generate_password(length: u32, include_symbols: bool) -> String {
     generate_secure_password(length as usize, include_symbols).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn generate_passphrase_words(word_count: u32, separator: String) -> String {
+    let sep = if separator.is_empty() {
+        "-"
+    } else {
+        separator.as_str()
+    };
+    generate_passphrase(word_count as usize, sep).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn estimate_password_strength(password: String) -> f64 {
+    estimate_password_entropy(&password)
+}
+
+#[uniffi::export]
+pub fn parse_totp_uri(raw: String) -> Option<FfiTotpParsed> {
+    parse_totp_input(&raw).map(|(cfg, issuer, account)| FfiTotpParsed {
+        secret_base32: cfg.secret_base32,
+        period: cfg.period,
+        digits: cfg.digits,
+        issuer,
+        account,
+    })
 }
 
 fn secret_kind_str(kind: &SecretItemKind) -> String {
@@ -381,13 +423,10 @@ impl MeshVaultHandle {
                 e
             };
             if let Some(sec) = totp_secret.filter(|s| !s.trim().is_empty()) {
-                entry.totp = LwwField::new(
-                    Some(TotpConfig {
-                        secret_base32: sec,
-                        ..Default::default()
-                    }),
-                    ts,
-                );
+                let (cfg, _, _) = parse_totp_input(&sec).ok_or_else(|| FfiError::InvalidInput {
+                    msg: "Invalid TOTP Base32 secret or otpauth URI".into(),
+                })?;
+                entry.totp = LwwField::new(Some(cfg), ts);
             }
             if let Some(pk) = ssh_public_key.filter(|s| !s.trim().is_empty()) {
                 entry.ssh_public_openssh = LwwField::new(Some(pk), ts);
@@ -913,6 +952,33 @@ impl MeshVaultHandle {
         })
     }
 
+    pub fn export_encrypted_backup(&self, dest_path: String) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let guard = self.session.lock().await;
+            let sess = guard.as_ref().ok_or(FfiError::Locked)?;
+            let path = Path::new(&dest_path);
+            sess.export_encrypted_backup(path)
+                .map_err(|e| FfiError::SyncFailed { msg: e.to_string() })
+        })
+    }
+
+    pub fn import_passwords_csv(
+        &self,
+        csv_content: String,
+    ) -> Result<FfiCsvImportReport, FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let rep = sess
+                .import_passwords_csv(&csv_content)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            Ok(FfiCsvImportReport {
+                imported_count: rep.imported_count as u32,
+                skipped_count: rep.skipped_count as u32,
+            })
+        })
+    }
+
     pub fn rotate_master_password(&self, new_password: String) -> Result<(), FfiError> {
         self.runtime.block_on(async {
             let mut sess_guard = self.session.lock().await;
@@ -1238,5 +1304,35 @@ mod tests {
         let deleted = handle.delete_media_node(vacation.id.clone()).unwrap();
         assert_eq!(deleted, 4);
         assert!(handle.list_media().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ffi_csv_import_totp_passphrase_and_backup() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("src.db");
+        let backup = dir.path().join("backup.db");
+        let pw = "FfiCsv!Pass99";
+        let db_str = db.to_string_lossy().into_owned();
+        let created = create_mobile_vault(db_str, pw.into(), "Pixel".into()).unwrap();
+        let handle = created.handle;
+
+        let phrase = generate_passphrase_words(5, "-".into());
+        assert!(phrase.split('-').count() >= 6);
+        assert!(estimate_password_strength(phrase.clone()) > 40.0);
+
+        let raw_uri = "otpauth://totp/Cloud:alice?secret=JBSWY3DPEHPK3PXP&issuer=Cloud";
+        let uri = raw_uri.to_string();
+        let parsed = parse_totp_uri(uri).unwrap();
+        assert_eq!(parsed.secret_base32, "JBSWY3DPEHPK3PXP");
+        assert_eq!(parsed.issuer.as_deref(), Some("Cloud"));
+
+        let csv = "name,url,username,password,note\nForum,https://forum.org,knox,Sup3r!Pass9,ok\n";
+        let rep = handle.import_passwords_csv(csv.into()).unwrap();
+        assert_eq!(rep.imported_count, 1);
+
+        let b_str = backup.to_string_lossy().into_owned();
+        handle.export_encrypted_backup(b_str.clone()).unwrap();
+        let reopened = open_vault_password(b_str, pw.into()).unwrap();
+        assert_eq!(reopened.list_secrets().unwrap().len(), 1);
     }
 }

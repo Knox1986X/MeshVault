@@ -3,8 +3,11 @@ import {
   decodeBase32,
   estimateEntropyBits,
   formatBytes,
+  generatePassphraseWords,
   generateSecurePassword,
   generateTotpFromBytes,
+  parseCsvLoginRows,
+  parseTotpUriOrSecret,
 } from "./clientHelpers";
 
 describe("MeshVault crypto helpers", () => {
@@ -34,5 +37,23 @@ describe("MeshVault crypto helpers", () => {
   it("formats byte sizes cleanly", () => {
     expect(formatBytes(512)).toBe("512 B");
     expect(formatBytes(1_048_576)).toBe("1.0 MiB");
+  });
+
+  it("generates Diceware passphrases, parses otpauth URIs, and parses CSV exports", () => {
+    const phrase = generatePassphraseWords(5, "-");
+    expect(phrase.split("-").length).toBe(6);
+
+    const parsed = parseTotpUriOrSecret(
+      "otpauth://totp/GitHub:knox?secret=jbswy3dpehpk3pxp&issuer=GitHub"
+    );
+    expect(parsed?.secretBase32).toBe("JBSWY3DPEHPK3PXP");
+    expect(parsed?.issuer).toBe("GitHub");
+
+    const rows = parseCsvLoginRows(
+      'name,url,username,password,note,totp\nGitHub,https://github.com,knox,"P@ss,123","hi",JBSWY3DPEHPK3PXP\n'
+    );
+    expect(rows.length).toBe(1);
+    expect(rows[0].password).toBe("P@ss,123");
+    expect(rows[0].totp).toBe("JBSWY3DPEHPK3PXP");
   });
 });

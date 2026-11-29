@@ -46,7 +46,9 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFolderUpload
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Photo
@@ -132,6 +134,7 @@ fun EncryptedGalleryTab(
     var lastImportError by remember { mutableStateOf<String?>(null) }
     var selectedItem by remember { mutableStateOf<FfiMediaItem?>(null) }
     var folderToDelete by remember { mutableStateOf<FfiMediaItem?>(null) }
+    var nodeToMoveOrRename by remember { mutableStateOf<FfiMediaItem?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
 
     val byId = remember(media) { media.associateBy { it.id } }
@@ -602,6 +605,7 @@ fun EncryptedGalleryTab(
                         searchQuery = ""
                         currentFolderId = item.id
                     },
+                    onMoveOrRename = { nodeToMoveOrRename = item },
                     onDelete = { folderToDelete = item }
                 )
             } else {
@@ -689,13 +693,40 @@ fun EncryptedGalleryTab(
             initialItem = current,
             siblings = viewableSiblings,
             onDismiss = { selectedItem = null },
-            onDeleted = { deletedId ->
+            onRequestMoveOrRename = { node ->
+                selectedItem = null
+                nodeToMoveOrRename = node
+            },
+            onDeleted = { _ ->
                 selectedItem = null
                 ThumbnailCache.clear()
                 onChanged()
                 onMessage("Удалено из зашифрованного сейфа")
             },
             onExportResult = onMessage
+        )
+    }
+
+    nodeToMoveOrRename?.let { target ->
+        MoveMediaNodeDialog(
+            target = target,
+            allMedia = media,
+            onDismiss = { nodeToMoveOrRename = null },
+            onConfirmed = { newParentId, newName ->
+                val nodeId = target.id
+                nodeToMoveOrRename = null
+                scope.launch {
+                    runCatching {
+                        VaultRepository.moveMediaNode(nodeId, newParentId, newName)
+                        onChanged()
+                        onMessage("Обновлено в CRDT-дереве: ${newName ?: target.name}")
+                    }.onFailure { err ->
+                        val msg = "Ошибка перемещения: ${err.message ?: err.javaClass.simpleName}"
+                        lastImportError = msg
+                        onMessage(msg)
+                    }
+                }
+            }
         )
     }
 }
@@ -710,6 +741,7 @@ fun EncryptedGalleryTab(
 private fun EncryptedFolderTile(
     folder: FfiMediaItem,
     onOpen: () -> Unit,
+    onMoveOrRename: () -> Unit,
     onDelete: () -> Unit
 ) {
     val coverThumb = remember(folder.id, folder.coverThumbB64) {
@@ -805,21 +837,40 @@ private fun EncryptedFolderTile(
                         }
                     }
 
-                    IconButton(
-                        onClick = onDelete,
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(2.dp)
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x8809111E))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = "Удалить папку",
-                            tint = Color(0xFFFCA5A5),
-                            modifier = Modifier.size(16.dp)
-                        )
+                        IconButton(
+                            onClick = onMoveOrRename,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x9909111E))
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Переименовать / переместить",
+                                tint = Color(0xFFE0F2FE),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x9909111E))
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Удалить папку",
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
 
                     // Bottom item/subfolder counter pill
@@ -949,6 +1000,7 @@ private fun FullscreenMediaViewerDialog(
     initialItem: FfiMediaItem,
     siblings: List<FfiMediaItem>,
     onDismiss: () -> Unit,
+    onRequestMoveOrRename: (FfiMediaItem) -> Unit,
     onDeleted: (String) -> Unit,
     onExportResult: (String) -> Unit
 ) {
@@ -1049,6 +1101,9 @@ private fun FullscreenMediaViewerDialog(
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFF94A3B8)
                         )
+                    }
+                    IconButton(onClick = { onRequestMoveOrRename(currentItem) }) {
+                        Icon(Icons.Default.DriveFileMove, contentDescription = "Переместить или переименовать", tint = Color.White)
                     }
                     IconButton(onClick = {
                         runCatching { exportLauncher.launch(currentItem.name) }
@@ -1197,6 +1252,81 @@ private fun FullscreenMediaViewerDialog(
             }
         )
     }
+}
+
+@Composable
+private fun MoveMediaNodeDialog(
+    target: FfiMediaItem,
+    allMedia: List<FfiMediaItem>,
+    onDismiss: () -> Unit,
+    onConfirmed: (newParentId: String?, newName: String?) -> Unit
+) {
+    var editedName by remember(target.id) { mutableStateOf(target.name) }
+    var selectedParentId by remember(target.id) { mutableStateOf(target.parentId) }
+
+    val validDestinations = remember(target.id, allMedia) {
+        val blocked = HashSet<String>().apply { add(target.id) }
+        var added = true
+        while (added) {
+            added = false
+            for (item in allMedia) {
+                val pid = item.parentId
+                if (pid != null && pid in blocked && blocked.add(item.id)) {
+                    added = true
+                }
+            }
+        }
+        allMedia.filter { it.kind == "Folder" && it.id !in blocked }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (target.kind == "Folder") "Изменить / перенести папку" else "Переименовать / перенести") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Папка назначения:", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedParentId == null,
+                        onClick = { selectedParentId = null },
+                        label = { Text("/ Корень") }
+                    )
+                    validDestinations.forEach { folder ->
+                        FilterChip(
+                            selected = selectedParentId == folder.id,
+                            onClick = { selectedParentId = folder.id },
+                            label = { Text(folder.name, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = editedName.isNotBlank(),
+                onClick = {
+                    val clean = editedName.trim()
+                    val nameArg = clean.takeIf { it != target.name }
+                    onConfirmed(selectedParentId, nameArg)
+                }
+            ) { Text("Применить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }
 
 private fun safeMaxPickItems(): Int {

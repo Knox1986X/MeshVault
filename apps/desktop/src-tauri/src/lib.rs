@@ -1,6 +1,6 @@
 pub mod browser_bridge;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex as StdMutex, atomic::Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,7 +15,7 @@ use browser_bridge::{
     spawn_desktop_browser_socket,
 };
 use meshvault_crypto::{
-    keys::{Argon2Params, generate_secure_password},
+    keys::{Argon2Params, generate_passphrase, generate_secure_password},
     p2p_handshake::compute_sas_digits,
 };
 use meshvault_sync::{
@@ -28,8 +28,8 @@ use meshvault_vault::{
     audit::VaultAuditReport,
     browser_bridge::{BrowserHostInstallReport, install_native_messaging_hosts},
     crdt::{LwwField, MediaKind, SecretEntry, SecretItemKind, UriMatchMode, UriRule, VaultNode},
+    parse_totp_input,
     store::{EnrolledDevice, VaultSession},
-    totp::TotpConfig,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -259,6 +259,60 @@ async fn generate_password_cmd(length: u32, include_symbols: bool) -> Result<Str
 }
 
 #[tauri::command]
+async fn generate_passphrase_cmd(
+    word_count: u32,
+    separator: Option<String>,
+) -> Result<String, String> {
+    let sep = separator.unwrap_or_else(|| "-".into());
+    generate_passphrase(word_count as usize, &sep).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct CsvImportReportDto {
+    pub imported_count: usize,
+    pub skipped_count: usize,
+}
+
+#[tauri::command]
+async fn import_passwords_csv(
+    state: State<'_, AppState>,
+    csv_content: String,
+) -> Result<CsvImportReportDto, String> {
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let rep = sess
+        .import_passwords_csv(&csv_content)
+        .map_err(|e| e.to_string())?;
+    Ok(CsvImportReportDto {
+        imported_count: rep.imported_count,
+        skipped_count: rep.skipped_count,
+    })
+}
+
+#[tauri::command]
+async fn export_encrypted_backup(
+    state: State<'_, AppState>,
+    dest_path: Option<String>,
+) -> Result<String, String> {
+    let guard = state.session.lock().await;
+    let sess = guard.as_ref().ok_or("Vault is locked")?;
+    let target = match dest_path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let fname = format!("meshvault-backup-{secs}.db");
+            state.data_dir.join(fname)
+        }
+    };
+    sess.export_encrypted_backup(Path::new(&target))
+        .map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 async fn rotate_master_password(
     state: State<'_, AppState>,
     new_password: String,
@@ -406,13 +460,10 @@ async fn upsert_login(state: State<'_, AppState>, req: UpsertLoginReq) -> Result
     entry.tags = LwwField::new(req.tags, ts);
     entry.favorite = LwwField::new(req.favorite, ts);
     if let Some(sec) = req.totp_secret.filter(|s| !s.trim().is_empty()) {
-        entry.totp = LwwField::new(
-            Some(TotpConfig {
-                secret_base32: sec,
-                ..Default::default()
-            }),
-            ts,
-        );
+        let parsed = parse_totp_input(&sec);
+        let err = "Invalid TOTP secret or otpauth URI".to_string();
+        let (cfg, _, _) = parsed.ok_or(err)?;
+        entry.totp = LwwField::new(Some(cfg), ts);
     }
     if let Some(pk) = req.ssh_public_key.filter(|s| !s.trim().is_empty()) {
         entry.ssh_public_openssh = LwwField::new(Some(pk), ts);
@@ -495,6 +546,24 @@ async fn delete_media_node(state: State<'_, AppState>, node_id: String) -> Resul
         .delete_media_node_recursive(uuid)
         .map_err(|e| e.to_string())?;
     Ok(n as u32)
+}
+
+#[tauri::command]
+async fn move_media_node(
+    state: State<'_, AppState>,
+    node_id: String,
+    new_parent_id: Option<String>,
+    new_name: Option<String>,
+) -> Result<(), String> {
+    let uuid = Uuid::parse_str(&node_id).map_err(|e| e.to_string())?;
+    let parent_uuid = match new_parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(Uuid::parse_str(s).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    sess.move_media_node(uuid, parent_uuid, new_name)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1181,6 +1250,9 @@ pub fn run() {
             lock_vault,
             vault_status,
             generate_password_cmd,
+            generate_passphrase_cmd,
+            import_passwords_csv,
+            export_encrypted_backup,
             rotate_master_password,
             list_secrets,
             reveal_password,
@@ -1193,6 +1265,7 @@ pub fn run() {
             run_audit,
             list_media,
             ensure_media_folder,
+            move_media_node,
             delete_media_node,
             ingest_media_file,
             ingest_media_bytes,

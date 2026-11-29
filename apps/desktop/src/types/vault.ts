@@ -112,6 +112,11 @@ export interface SyncReport {
   backend_errors: string[];
 }
 
+export interface CsvImportReportDto {
+  imported_count: number;
+  skipped_count: number;
+}
+
 export interface UpsertLoginReq {
   id: string | null;
   kind?: "Login" | "SshKey" | "Passkey" | "SecureNote";

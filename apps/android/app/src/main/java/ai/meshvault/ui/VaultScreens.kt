@@ -1,5 +1,9 @@
 package ai.meshvault.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +29,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -57,13 +64,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.meshvault.data.VaultRepository
+import ai.meshvault.qr.OtpAuthParser
+import ai.meshvault.qr.QrTools
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.meshvault_ffi.FfiSecretItem
+import java.io.File
 
 @Composable
 fun VaultSecretsTab(
@@ -73,6 +86,7 @@ fun VaultSecretsTab(
     onSaved: () -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var kindFilter by remember { mutableStateOf("Все") }
@@ -80,6 +94,26 @@ fun VaultSecretsTab(
     var showAddDialog by remember { mutableStateOf(false) }
     var showSshQuickDialog by remember { mutableStateOf(false) }
     var detailItem by remember { mutableStateOf<FfiSecretItem?>(null) }
+
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Не удалось прочитать CSV-файл")
+                }
+                VaultRepository.importPasswordsCsv(text)
+            }.onSuccess { rep ->
+                onSaved()
+                onMessage("Импорт CSV: добавлено ${rep.importedCount}, пропущено ${rep.skippedCount}")
+            }.onFailure { err ->
+                onMessage("Ошибка импорта CSV: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
 
     val filtered = remember(secrets, query, kindFilter) {
         secrets.filter { item ->
@@ -138,6 +172,18 @@ fun VaultSecretsTab(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
                 ) {
                     Icon(Icons.Default.Terminal, contentDescription = "Новый SSH", modifier = Modifier.size(18.dp))
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            csvImportLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "*/*"))
+                        }.onFailure { err ->
+                            onMessage("Не удалось открыть CSV: ${err.message ?: err.javaClass.simpleName}")
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = "Импорт CSV", modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -419,10 +465,15 @@ private fun AddOrEditSecretDialog(
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var kind by remember { mutableStateOf(existing?.kind ?: "Login") }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var username by remember { mutableStateOf(existing?.username ?: "") }
+    var usePassphrase by remember { mutableStateOf(false) }
     var pwLen by remember { mutableFloatStateOf((existing?.password?.length?.coerceIn(14, 48) ?: 24).toFloat()) }
+    var wordCount by remember { mutableFloatStateOf(5f) }
     var password by remember {
         mutableStateOf(existing?.password ?: VaultRepository.generateSecurePassword(24, true))
     }
@@ -432,8 +483,79 @@ private fun AddOrEditSecretDialog(
     var passkeyRp by remember { mutableStateOf(existing?.passkeyRpId ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var saving by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
 
-    val scope = rememberCoroutineScope()
+    fun applyDecodedTotp(rawQr: String) {
+        val parsed = OtpAuthParser.parse(rawQr)
+        if (parsed == null) {
+            dialogError = "QR распознан, но не содержит секрет TOTP / otpauth://totp"
+            return
+        }
+        dialogError = null
+        totp = parsed.secretBase32
+        if (title.isBlank() && !parsed.issuer.isNullOrBlank()) {
+            title = parsed.issuer
+        }
+        if (username.isBlank() && !parsed.account.isNullOrBlank()) {
+            username = parsed.account
+        }
+    }
+
+    val takeTotpPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        val file = pendingCaptureFile
+        pendingCaptureFile = null
+        if (!ok || file == null) {
+            file?.delete()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                try {
+                    QrTools.decodeQrFromFile(file)
+                } finally {
+                    file.delete()
+                }
+            }
+            if (decoded != null) {
+                applyDecodedTotp(decoded)
+            } else {
+                dialogError = "QR-код на снимке не найден — поднесите ближе или выберите скриншот"
+            }
+        }
+    }
+
+    val pickTotpImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) { QrTools.decodeQrFromUri(context, pickedUri) }
+            if (decoded != null) {
+                applyDecodedTotp(decoded)
+            } else {
+                dialogError = "QR-код на изображении не распознан"
+            }
+        }
+    }
+
+    val pickTotpFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) { QrTools.decodeQrFromUri(context, pickedUri) }
+            if (decoded != null) {
+                applyDecodedTotp(decoded)
+            } else {
+                dialogError = "QR-код на изображении не распознан"
+            }
+        }
+    }
+
+    val entropyBits = remember(password) { VaultRepository.estimateStrengthBits(password) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -468,28 +590,74 @@ private fun AddOrEditSecretDialog(
                 )
 
                 if (kind == "Login" || kind == "SshKey") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !usePassphrase,
+                            onClick = {
+                                usePassphrase = false
+                                password = VaultRepository.generateSecurePassword(pwLen.toInt(), true)
+                            },
+                            label = { Text("Пароль") }
+                        )
+                        FilterChip(
+                            selected = usePassphrase,
+                            onClick = {
+                                usePassphrase = true
+                                password = VaultRepository.generatePassphrase(wordCount.toInt(), "-")
+                            },
+                            label = { Text("Фраза (слова)") }
+                        )
+                    }
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Пароль / Секрет (${password.length} симв.)") },
                         trailingIcon = {
                             IconButton(onClick = {
-                                password = VaultRepository.generateSecurePassword(pwLen.toInt(), true)
+                                password = if (usePassphrase) {
+                                    VaultRepository.generatePassphrase(wordCount.toInt(), "-")
+                                } else {
+                                    VaultRepository.generateSecurePassword(pwLen.toInt(), true)
+                                }
                             }) {
                                 Icon(Icons.Default.Casino, contentDescription = "Сгенерировать CSPRNG")
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Длина генератора: ${pwLen.toInt()}", style = MaterialTheme.typography.labelSmall)
-                    Slider(
-                        value = pwLen,
-                        onValueChange = {
-                            pwLen = it
-                            password = VaultRepository.generateSecurePassword(it.toInt(), true)
-                        },
-                        valueRange = 14f..48f
-                    )
+                    if (password.isNotEmpty()) {
+                        val (strengthLabel, strengthColor) = when {
+                            entropyBits >= 80.0 -> "Отличный" to Color(0xFF10B981)
+                            entropyBits >= 55.0 -> "Надёжный" to Color(0xFF22D3EE)
+                            else -> "Слабый" to Color(0xFFFCA5A5)
+                        }
+                        Text(
+                            "Стойкость: ${entropyBits.toInt()} бит ($strengthLabel)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = strengthColor
+                        )
+                    }
+                    if (usePassphrase) {
+                        Text("Слов в фразе: ${wordCount.toInt()}", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = wordCount,
+                            onValueChange = {
+                                wordCount = it
+                                password = VaultRepository.generatePassphrase(it.toInt(), "-")
+                            },
+                            valueRange = 3f..8f
+                        )
+                    } else {
+                        Text("Длина генератора: ${pwLen.toInt()}", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = pwLen,
+                            onValueChange = {
+                                pwLen = it
+                                password = VaultRepository.generateSecurePassword(it.toInt(), true)
+                            },
+                            valueRange = 14f..48f
+                        )
+                    }
                 }
 
                 if (kind == "Login") {
@@ -503,10 +671,53 @@ private fun AddOrEditSecretDialog(
                     OutlinedTextField(
                         value = totp,
                         onValueChange = { totp = it },
-                        label = { Text("Секрет TOTP Base32 (опционально)") },
+                        label = { Text("2FA TOTP Base32 или otpauth://...") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                dialogError = null
+                                runCatching {
+                                    val (file, capUri) = QrTools.createCaptureUri(context)
+                                    pendingCaptureFile = file
+                                    takeTotpPhotoLauncher.launch(capUri)
+                                }.onFailure { err ->
+                                    pendingCaptureFile?.delete()
+                                    pendingCaptureFile = null
+                                    dialogError = "Камера недоступна: ${err.message ?: err.javaClass.simpleName}"
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Скан 2FA QR", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                dialogError = null
+                                runCatching {
+                                    pickTotpImageLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }.onFailure {
+                                    runCatching { pickTotpFallbackLauncher.launch("image/*") }
+                                        .onFailure { err ->
+                                            dialogError = "Не удалось выбрать изображение: ${err.message}"
+                                        }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("QR из фото", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
 
                 if (kind == "SshKey") {
@@ -534,6 +745,14 @@ private fun AddOrEditSecretDialog(
                     label = { Text("Заметка") },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                dialogError?.let { err ->
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFCA5A5)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -541,21 +760,29 @@ private fun AddOrEditSecretDialog(
                 enabled = title.isNotBlank() && !saving,
                 onClick = {
                     saving = true
+                    dialogError = null
                     scope.launch {
-                        VaultRepository.upsertSecret(
-                            id = existing?.id,
-                            kind = kind,
-                            title = title.trim(),
-                            username = username.trim(),
-                            password = password,
-                            uri = uri.takeIf { it.isNotBlank() },
-                            totpSecret = totp.takeIf { it.isNotBlank() },
-                            sshPublicKey = sshPub.takeIf { it.isNotBlank() },
-                            sshPrivateKey = if (kind == "SshKey" && existing == null) password else null,
-                            passkeyRpId = passkeyRp.takeIf { it.isNotBlank() },
-                            notes = notes
-                        )
-                        onSaved()
+                        runCatching {
+                            VaultRepository.upsertSecret(
+                                id = existing?.id,
+                                kind = kind,
+                                title = title.trim(),
+                                username = username.trim(),
+                                password = password,
+                                uri = uri.takeIf { it.isNotBlank() },
+                                totpSecret = totp.takeIf { it.isNotBlank() },
+                                sshPublicKey = sshPub.takeIf { it.isNotBlank() },
+                                sshPrivateKey = if (kind == "SshKey" && existing == null) password else null,
+                                passkeyRpId = passkeyRp.takeIf { it.isNotBlank() },
+                                notes = notes
+                            )
+                        }.onSuccess {
+                            saving = false
+                            onSaved()
+                        }.onFailure { err ->
+                            saving = false
+                            dialogError = err.message ?: err.javaClass.simpleName
+                        }
                     }
                 }
             ) {

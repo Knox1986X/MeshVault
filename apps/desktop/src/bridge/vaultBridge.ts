@@ -1,11 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
-import { estimateEntropyBits, generateTotpBase32 } from "../crypto/clientHelpers";
+import {
+  estimateEntropyBits,
+  generatePassphraseWords,
+  generateTotpBase32,
+  parseCsvLoginRows,
+  parseTotpUriOrSecret,
+} from "../crypto/clientHelpers";
 import type {
   AuditFinding,
   BackendHealth,
   BrowserBridgeStatusDto,
   BrowserEventDto,
   BrowserHostInstallReport,
+  CsvImportReportDto,
   GitHubUpdateDto,
   MediaDto,
   P2pPairingInfoDto,
@@ -379,6 +386,7 @@ export const vaultBridge = {
     }
     const id = req.id ?? crypto.randomUUID();
     const existing = preview.secrets.find((s) => s.id === id);
+    const parsedTotp = req.totp_secret ? parseTotpUriOrSecret(req.totp_secret) : null;
     const rec: DemoSecretRecord = {
       id,
       kind: req.kind ?? "Login",
@@ -386,7 +394,7 @@ export const vaultBridge = {
       username: req.username,
       password: req.password || existing?.password || "",
       uris: req.uri ? [req.uri] : [],
-      totp_secret: req.totp_secret,
+      totp_secret: parsedTotp?.secretBase32 ?? existing?.totp_secret ?? null,
       ssh_public_openssh: req.ssh_public_key ?? existing?.ssh_public_openssh ?? null,
       passkey_rp_id: req.passkey_rp_id ?? existing?.passkey_rp_id ?? null,
       passkey_credential_id: existing?.passkey_credential_id ?? null,
@@ -786,6 +794,100 @@ export const vaultBridge = {
       return invoke<void>("rotate_master_password", { newPassword });
     }
     preview.masterPassword = newPassword;
+  },
+
+  async generatePassphrase(wordCount = 5, separator = "-"): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("generate_passphrase_cmd", { wordCount, separator });
+    }
+    return generatePassphraseWords(wordCount, separator);
+  },
+
+  async importPasswordsCsv(csvContent: string): Promise<CsvImportReportDto> {
+    if (isTauriRuntime()) {
+      return invoke<CsvImportReportDto>("import_passwords_csv", { csvContent });
+    }
+    const rows = parseCsvLoginRows(csvContent);
+    const seen = new Set(
+      preview.secrets.map(
+        (s) =>
+          `${s.title.toLowerCase()}::${s.username.toLowerCase()}::${(s.uris[0] ?? "").toLowerCase()}`
+      )
+    );
+    let importedCount = 0;
+    let skippedCount = 0;
+    for (const r of rows) {
+      const key = `${r.title.toLowerCase()}::${r.username.toLowerCase()}::${r.url.toLowerCase()}`;
+      if (seen.has(key)) {
+        skippedCount++;
+        continue;
+      }
+      seen.add(key);
+      preview.secrets.unshift({
+        id: crypto.randomUUID(),
+        kind: "Login",
+        title: r.title,
+        username: r.username,
+        password: r.password,
+        uris: r.url ? [r.url] : [],
+        totp_secret: r.totp,
+        ssh_public_openssh: null,
+        passkey_rp_id: null,
+        passkey_credential_id: null,
+        passkey_sign_count: null,
+        notes: r.notes,
+        tags: ["imported"],
+        favorite: false,
+        updated_at_ms: Date.now(),
+      });
+      importedCount++;
+    }
+    return { imported_count: importedCount, skipped_count: skippedCount };
+  },
+
+  async exportEncryptedBackup(destPath: string | null = null): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("export_encrypted_backup", { destPath });
+    }
+    const payload = JSON.stringify(
+      {
+        note: "MeshVault Web Preview Backup Snapshot (native desktop exports SQLite VACUUM INTO .db)",
+        vault_id: preview.vaultId,
+        exported_at: new Date().toISOString(),
+        secret_count: preview.secrets.length,
+        media_count: preview.media.length,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "meshvault-preview-backup.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    return "Downloaded meshvault-preview-backup.json";
+  },
+
+  async moveMediaNode(
+    nodeId: string,
+    newParentId: string | null,
+    newName: string | null
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("move_media_node", { nodeId, newParentId, newName });
+    }
+    const target = preview.media.find((m) => m.id === nodeId);
+    if (!target) throw new Error("Media node not found");
+    if (newName?.trim()) {
+      target.name = newName.trim();
+    }
+    const oldParentId = target.parent_id ?? null;
+    if (newParentId !== oldParentId) {
+      if (newParentId === nodeId) throw new Error("Cannot move folder into itself");
+      target.parent_id = newParentId;
+    }
   },
 
   async p2pPairingInfo(advertiseIp = "192.168.1.50"): Promise<P2pPairingInfoDto> {

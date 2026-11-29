@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,12 +24,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,9 +68,14 @@ import ai.meshvault.data.VaultRepository
 import ai.meshvault.sync.MediaBackupWorker
 import ai.meshvault.update.GitHubReleaseCheck
 import ai.meshvault.update.GitHubUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.meshvault_ffi.FfiAuditSummary
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun AuditAndSettingsScreen(
@@ -78,6 +87,7 @@ fun AuditAndSettingsScreen(
     onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onChangeAutoLockMinutes: (Int) -> Unit,
     onReleaseChecked: (GitHubReleaseCheck) -> Unit,
+    onVaultReloadNeeded: () -> Unit,
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -98,6 +108,41 @@ fun AuditAndSettingsScreen(
 
     val prefs = remember { context.getSharedPreferences("meshvault_prefs", Context.MODE_PRIVATE) }
     var lastCrashTrace by remember { mutableStateOf(prefs.getString("last_crash_trace", null)) }
+
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Не удалось прочитать файл")
+                }
+                VaultRepository.importPasswordsCsv(text)
+            }.onSuccess { rep ->
+                onVaultReloadNeeded()
+                onMessage("Импорт CSV: добавлено ${rep.importedCount}, пропущено ${rep.skippedCount}")
+            }.onFailure { err ->
+                onMessage("Ошибка импорта CSV: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destUri: Uri? ->
+        if (destUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                VaultRepository.exportEncryptedBackupToUri(context, destUri)
+            }.onSuccess {
+                onMessage("Зашифрованная резервная копия .db успешно сохранена")
+            }.onFailure { err ->
+                onMessage("Ошибка экспорта: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -330,7 +375,60 @@ fun AuditAndSettingsScreen(
             }
         }
 
-        // 4. Auto-lock & Vault Security Controls
+        // 4. Backup & Migration (Encrypted DB Export + CSV Import)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Backup, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Column {
+                        Text("Резервные копии и импорт", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Снимок базы полностью зашифрован (Argon2id + XChaCha20-Poly1305)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            csvImportLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "*/*"))
+                        }.onFailure { err ->
+                            onMessage("Не удалось открыть CSV: ${err.message ?: err.javaClass.simpleName}")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Импорт паролей CSV (Chrome / Firefox / Bitwarden)")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                        runCatching {
+                            backupExportLauncher.launch("meshvault-backup-$stamp.db")
+                        }.onFailure { err ->
+                            onMessage("Не удалось выбрать место сохранения: ${err.message ?: err.javaClass.simpleName}")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Экспорт зашифрованной базы (.db)")
+                }
+            }
+        }
+
+        // 5. Auto-lock & Vault Security Controls
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
             border = BorderStroke(1.dp, Color(0xFF1E293B)),
@@ -467,6 +565,7 @@ fun AuditAndSettingsScreen(
 
     if (showRotatePassword) {
         var newPw by remember { mutableStateOf("") }
+        val newPwBits = remember(newPw) { VaultRepository.estimateStrengthBits(newPw) }
         AlertDialog(
             onDismissRequest = { showRotatePassword = false },
             title = { Text("Сменить мастер-пароль") },
@@ -483,6 +582,13 @@ fun AuditAndSettingsScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
+                    if (newPw.isNotEmpty()) {
+                        Text(
+                            "Стойкость: ${newPwBits.toInt()} бит",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (newPwBits >= 65.0) Color(0xFF10B981) else Color(0xFFFCA5A5)
+                        )
+                    }
                 }
             },
             confirmButton = {

@@ -403,3 +403,77 @@ pub fn generate_secure_password(length: usize, include_symbols: bool) -> Result<
 
     Ok(String::from_utf8(chars).unwrap_or_default())
 }
+
+const PASSPHRASE_WORDS_RAW: &str = "\
+amber anchor apple apricot arctic arrow atlas aurora \
+autumn badger bamboo beacon berry bison blade bloom \
+breeze bridge bronze brook canyon carbon cedar cherry \
+cinder cipher citadel cloud clover cobalt comet compass \
+copper coral cosmos crater creek crimson crystal cypress \
+dagger dawn delta desert diamond dolphin dragon drift \
+eagle echo eclipse ember emerald falcon feather fern \
+field fjord flame flint forest forge fossil frost \
+galaxy garnet geyser glacier granite griffin harbor harvest \
+haven hazel helium horizon hunter indigo iris island \
+ivory jade jaguar jasper juniper karma kestrel keystone \
+lagoon lantern larch laser laurel lava lemon leopard \
+lichen light lilac linden lotus lunar lynx magnet \
+maple marble meadow mercury meteor mirage monarch moon \
+moss mountain nebula nectar needle neon nickel nimbus \
+north nova oak oasis obsidian ocean olive omega \
+onyx opal orbit orchid orion osprey otter oxide \
+palace panther paradox pebble pelican pepper phantom phoenix \
+pine pioneer planet plasma platinum plume polar poplar \
+portal prism pulsar puma pyramid python quantum quartz \
+quiver radar radius raven redwood reef relic ridge \
+ripple river rocket ruby sable saffron sage sapphire \
+saturn scarlet sculpt sequoia shadow shield shimmer sierra \
+signal silver skyline slate solar solstice sonar spark \
+spectrum sphere spruce starlight stealth stone storm stratus \
+stream summit sunbeam sunset surge swift symbol sycamore \
+talon tangerine temple terra thistle thunder tiger timber \
+titanium topaz torch torrent trail trident tundra tunnel \
+turbine twilight typhoon umbra uranium valley vector velvet \
+venture vertex violet viper vista vortex walnut warden \
+whisper willow winter wolf zenith zephyr zinc zircon";
+
+/// Generate an unbiased Diceware-style memorable passphrase (`word-word-word-word-42`).
+pub fn generate_passphrase(word_count: usize, separator: &str) -> Result<String> {
+    let words: Vec<&str> = PASSPHRASE_WORDS_RAW.split_ascii_whitespace().collect();
+    let count = word_count.clamp(3, 10);
+    let len = words.len();
+    let limit = (65_536usize / len) * len;
+    let mut picked = Vec::with_capacity(count + 1);
+    for _ in 0..count {
+        let idx = loop {
+            let b = random_bytes::<2>()?;
+            let val = u16::from_le_bytes(b) as usize;
+            if val < limit {
+                break val % len;
+            }
+        };
+        picked.push(words[idx].to_string());
+    }
+    let num = loop {
+        let b = random_bytes::<1>()?[0];
+        if b < 180 {
+            break (b % 90) + 10;
+        }
+    };
+    picked.push(num.to_string());
+    Ok(picked.join(separator))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generates_passphrase_with_words_and_digits() {
+        let phrase = generate_passphrase(5, "-").unwrap();
+        let parts: Vec<&str> = phrase.split('-').collect();
+        assert_eq!(parts.len(), 6);
+        let tail = parts[5].parse::<u32>().unwrap();
+        assert!((10..=99).contains(&tail));
+    }
+}

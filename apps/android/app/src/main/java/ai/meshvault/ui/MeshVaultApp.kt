@@ -466,6 +466,7 @@ fun MeshVaultApp(
                             prefs.edit().putInt("auto_lock_minutes", mins).apply()
                         },
                         onReleaseChecked = { latestRelease = it },
+                        onVaultReloadNeeded = { scope.launch { reloadAll() } },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
                 }
@@ -526,6 +527,21 @@ private fun UnlockScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (createMode && !recoveryMode && password.isNotEmpty()) {
+                val bits = remember(password) { VaultRepository.estimateStrengthBits(password) }
+                val (label, col) = when {
+                    bits >= 80.0 -> "Отличный" to Color(0xFF10B981)
+                    bits >= 55.0 -> "Надёжный" to Color(0xFF22D3EE)
+                    else -> "Слабый (добавьте длину/символы)" to Color(0xFFFCA5A5)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Стойкость мастер-пароля: ${bits.toInt()} бит • $label",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = col,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             Button(

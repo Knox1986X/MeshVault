@@ -101,6 +101,12 @@ export function App() {
   const [peerUriInput, setPeerUriInput] = useState("");
   const [peerSasCode, setPeerSasCode] = useState<string | null>(null);
   const [rotatePwInput, setRotatePwInput] = useState("");
+  const [backupSavedPath, setBackupSavedPath] = useState<string | null>(null);
+
+  // Move / Rename Media Node modal
+  const [moveNodeTarget, setMoveNodeTarget] = useState<MediaDto | null>(null);
+  const [moveNodeName, setMoveNodeName] = useState("");
+  const [moveNodeParentId, setMoveNodeParentId] = useState<string>("");
 
   const [showCloudModal, setShowCloudModal] = useState(false);
   const [cloudProvider, setCloudProvider] = useState<
@@ -116,6 +122,7 @@ export function App() {
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -372,21 +379,26 @@ export function App() {
   const handleMediaFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      const b64 = await fileToBase64(file);
-      const thumb = await createThumbDataUrl(file);
-      await vaultBridge.ingestMediaBytes(
-        file.name,
-        file.type || "application/octet-stream",
-        b64,
-        "Desktop Import",
-        currentFolderId,
-        thumb
-      );
+    try {
+      for (const file of Array.from(files)) {
+        const b64 = await fileToBase64(file);
+        const thumb = await createThumbDataUrl(file);
+        await vaultBridge.ingestMediaBytes(
+          file.name,
+          file.type || "application/octet-stream",
+          b64,
+          "Desktop Import",
+          currentFolderId,
+          thumb
+        );
+      }
+      await refreshAll();
+      notify(`Encrypted & chunked ${files.length} file(s) via FastCDC`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Media import failed");
+    } finally {
+      e.target.value = "";
     }
-    e.target.value = "";
-    await refreshAll();
-    notify(`Encrypted & chunked ${files.length} file(s) via FastCDC`);
   };
 
   const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -394,34 +406,55 @@ export function App() {
     if (!files || files.length === 0) return;
     const folderCache = new Map<string, string | null>();
     let imported = 0;
-    for (const file of Array.from(files)) {
-      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-      const parts = rel.split("/").filter(Boolean);
-      const dirSegments = parts.length > 1 ? parts.slice(0, -1) : [];
-      const cacheKey = `${currentFolderId ?? "root"}::${dirSegments.join("/")}`;
-      let targetFolderId = folderCache.get(cacheKey);
-      if (targetFolderId === undefined) {
-        targetFolderId =
-          dirSegments.length > 0
-            ? await vaultBridge.ensureMediaFolder(currentFolderId, dirSegments)
-            : currentFolderId;
-        folderCache.set(cacheKey, targetFolderId);
+    try {
+      for (const file of Array.from(files)) {
+        const rel =
+          (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        const parts = rel.split("/").filter(Boolean);
+        const dirSegments = parts.length > 1 ? parts.slice(0, -1) : [];
+        const cacheKey = `${currentFolderId ?? "root"}::${dirSegments.join("/")}`;
+        let targetFolderId = folderCache.get(cacheKey);
+        if (targetFolderId === undefined) {
+          targetFolderId =
+            dirSegments.length > 0
+              ? await vaultBridge.ensureMediaFolder(currentFolderId, dirSegments)
+              : currentFolderId;
+          folderCache.set(cacheKey, targetFolderId);
+        }
+        const b64 = await fileToBase64(file);
+        const thumb = await createThumbDataUrl(file);
+        await vaultBridge.ingestMediaBytes(
+          file.name,
+          file.type || "application/octet-stream",
+          b64,
+          dirSegments[dirSegments.length - 1] || "Folder Import",
+          targetFolderId ?? null,
+          thumb
+        );
+        imported++;
       }
-      const b64 = await fileToBase64(file);
-      const thumb = await createThumbDataUrl(file);
-      await vaultBridge.ingestMediaBytes(
-        file.name,
-        file.type || "application/octet-stream",
-        b64,
-        dirSegments[dirSegments.length - 1] || "Folder Import",
-        targetFolderId ?? null,
-        thumb
-      );
-      imported++;
+      await refreshAll();
+      notify(`Encrypted folder tree (${imported} files) inside MeshVault`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Folder encryption failed");
+    } finally {
+      e.target.value = "";
     }
-    e.target.value = "";
-    await refreshAll();
-    notify(`Encrypted folder tree (${imported} files) inside MeshVault`);
+  };
+
+  const handleCsvPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const rep = await vaultBridge.importPasswordsCsv(text);
+      await refreshAll();
+      notify(`Imported ${rep.imported_count} login(s) (${rep.skipped_count} skipped)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "CSV import failed");
+    } finally {
+      e.target.value = "";
+    }
   };
 
   const handleNewMediaFolder = async () => {
@@ -431,6 +464,47 @@ export function App() {
     await refreshAll();
     notify(`Created encrypted folder '${name.trim()}'`);
   };
+
+  const openMoveMediaModal = (item: MediaDto, ev?: React.MouseEvent) => {
+    ev?.stopPropagation();
+    setMoveNodeTarget(item);
+    setMoveNodeName(item.name);
+    setMoveNodeParentId(item.parent_id ?? "");
+  };
+
+  const handleSaveMoveMedia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveNodeTarget) return;
+    try {
+      await vaultBridge.moveMediaNode(
+        moveNodeTarget.id,
+        moveNodeParentId ? moveNodeParentId : null,
+        moveNodeName.trim() || null
+      );
+      setMoveNodeTarget(null);
+      setSelectedMedia(null);
+      await refreshAll();
+      notify(`Updated '${moveNodeName.trim() || moveNodeTarget.name}'`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Move/rename failed");
+    }
+  };
+
+  const validMoveDestinations = useMemo(() => {
+    if (!moveNodeTarget) return [];
+    const blocked = new Set<string>([moveNodeTarget.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const m of media) {
+        if (m.parent_id && blocked.has(m.parent_id) && !blocked.has(m.id)) {
+          blocked.add(m.id);
+          changed = true;
+        }
+      }
+    }
+    return media.filter((m) => m.kind === "Folder" && !blocked.has(m.id));
+  }, [media, moveNodeTarget]);
 
   const handleDeleteMediaNode = async (item: MediaDto, ev: React.MouseEvent) => {
     ev.stopPropagation();
@@ -881,19 +955,37 @@ export function App() {
                 </div>
               </div>
 
-              <div className="chip-row">
-                {(["All", "Login", "Passkey", "SshKey", "SecureNote"] as SecretFilter[]).map(
-                  (f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      className={`btn ${secretFilter === f ? "primary" : ""}`}
-                      onClick={() => setSecretFilter(f)}
-                    >
-                      {f === "All" ? `All (${secrets.length})` : f}
-                    </button>
-                  )
-                )}
+              <div className="chip-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {(["All", "Login", "Passkey", "SshKey", "SecureNote"] as SecretFilter[]).map(
+                    (f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className={`btn ${secretFilter === f ? "primary" : ""}`}
+                        onClick={() => setSecretFilter(f)}
+                      >
+                        {f === "All" ? `All (${secrets.length})` : f}
+                      </button>
+                    )
+                  )}
+                </div>
+                <div>
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    style={{ display: "none" }}
+                    onChange={handleCsvPicked}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => csvInputRef.current?.click()}
+                  >
+                    <Upload size={14} /> Import CSV (Chrome / Firefox / Bitwarden)
+                  </button>
+                </div>
               </div>
 
               <div className="card-grid">
@@ -1363,14 +1455,24 @@ export function App() {
                         >
                           {m.name}
                         </div>
-                        <button
-                          className="btn danger"
-                          style={{ padding: "4px 7px" }}
-                          onClick={(ev) => handleDeleteMediaNode(m, ev)}
-                          title="Delete folder & nested media"
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        <div style={{ display: "flex", gap: 4 }}>
+                          <button
+                            className="btn"
+                            style={{ padding: "4px 7px" }}
+                            onClick={(ev) => openMoveMediaModal(m, ev)}
+                            title="Rename or move folder"
+                          >
+                            <Edit3 size={12} />
+                          </button>
+                          <button
+                            className="btn danger"
+                            style={{ padding: "4px 7px" }}
+                            onClick={(ev) => handleDeleteMediaNode(m, ev)}
+                            title="Delete folder & nested media"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -1628,6 +1730,35 @@ export function App() {
                 </div>
               </div>
 
+              <div className="card" style={{ marginBottom: 16 }}>
+                <div className="row-head">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      Encrypted Single-File Vault Backup (.db)
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
+                      Atomic SQLite <code>VACUUM INTO</code> snapshot encrypted with Argon2id + XChaCha20-Poly1305.
+                    </div>
+                  </div>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={async () => {
+                      const saved = await vaultBridge.exportEncryptedBackup();
+                      setBackupSavedPath(saved);
+                      notify(`Encrypted backup saved: ${saved}`);
+                    }}
+                  >
+                    <Download size={14} /> Export Encrypted .db
+                  </button>
+                </div>
+                {backupSavedPath && (
+                  <div className="mono" style={{ fontSize: 12, marginTop: 8, color: "var(--accent)" }}>
+                    Saved: {backupSavedPath}
+                  </div>
+                )}
+              </div>
+
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {audit.findings.map((f, idx) => (
                   <div
@@ -1722,7 +1853,14 @@ export function App() {
                   className="btn"
                   onClick={() => setNewPass(generateSecurePassword(24, true))}
                 >
-                  <Wand2 size={14} /> Regenerate
+                  <Wand2 size={14} /> Random
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={async () => setNewPass(await vaultBridge.generatePassphrase(5, "-"))}
+                >
+                  Words
                 </button>
               </div>
             </div>
@@ -1735,12 +1873,12 @@ export function App() {
               />
             </div>
             <div className="field">
-              <label>TOTP Base32 Secret (optional)</label>
+              <label>TOTP Base32 Secret or otpauth:// URI (optional)</label>
               <input
                 className="mono"
                 value={newTotp}
                 onChange={(e) => setNewTotp(e.target.value)}
-                placeholder="JBSWY3DPEHPK3PXP"
+                placeholder="JBSWY3DPEHPK3PXP or otpauth://totp/..."
               />
             </div>
             <div className="field">
@@ -1947,12 +2085,61 @@ export function App() {
                 onChange={(e) => setSeekOffsetMb(Number(e.target.value))}
               />
             </div>
-            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => openMoveMediaModal(selectedMedia)}
+              >
+                <Edit3 size={14} /> Rename / Move
+              </button>
               <button className="btn primary" onClick={() => setSelectedMedia(null)}>
                 Close Inspector
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {moveNodeTarget && (
+        <div className="modal-backdrop" onClick={() => setMoveNodeTarget(null)}>
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveMoveMedia}
+          >
+            <div style={{ fontWeight: 700, fontSize: 16 }}>
+              Rename / Move {moveNodeTarget.kind === "Folder" ? "Folder" : "File"}
+            </div>
+            <div className="field">
+              <label>Name</label>
+              <input
+                value={moveNodeName}
+                onChange={(e) => setMoveNodeName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label>Destination Folder</label>
+              <select
+                value={moveNodeParentId}
+                onChange={(e) => setMoveNodeParentId(e.target.value)}
+              >
+                <option value="">/ Gallery Root</option>
+                {validMoveDestinations.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    /{f.folder_path ? `${f.folder_path}/` : ""}{f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setMoveNodeTarget(null)}>
+                Cancel
+              </button>
+              <button className="btn primary">Save via CRDT Tree Move</button>
+            </div>
+          </form>
         </div>
       )}
 

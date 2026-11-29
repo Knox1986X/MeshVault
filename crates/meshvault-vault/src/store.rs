@@ -689,6 +689,19 @@ impl VaultSession {
         Self::persist_metadata(&db, &self.header, &self.local_device, &self.subkeys)?;
         Ok(enrolled)
     }
+
+    /// Create an atomic, WAL-consistent, encrypted single-file SQLite backup at `dest`.
+    pub fn export_encrypted_backup(&self, dest: &Path) -> Result<()> {
+        if dest.exists() {
+            let _ = std::fs::remove_file(dest);
+        }
+        let dest_str = dest
+            .to_str()
+            .ok_or_else(|| VaultError::Integrity("invalid UTF-8 backup path".into()))?;
+        let db = self.db.lock().unwrap();
+        db.execute("VACUUM INTO ?1", params![dest_str])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

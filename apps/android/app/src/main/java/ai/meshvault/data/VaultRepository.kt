@@ -1,6 +1,7 @@
 package ai.meshvault.data
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import uniffi.meshvault_ffi.FfiAuditSummary
 import uniffi.meshvault_ffi.FfiBackendHealth
+import uniffi.meshvault_ffi.FfiCsvImportReport
 import uniffi.meshvault_ffi.FfiMediaItem
 import uniffi.meshvault_ffi.FfiPairingInfo
 import uniffi.meshvault_ffi.FfiPasskeyAssertResult
@@ -18,6 +20,8 @@ import uniffi.meshvault_ffi.FfiSyncReport
 import uniffi.meshvault_ffi.FfiTotpResult
 import uniffi.meshvault_ffi.MeshVaultHandle
 import uniffi.meshvault_ffi.createMobileVault
+import uniffi.meshvault_ffi.estimatePasswordStrength
+import uniffi.meshvault_ffi.generatePassphraseWords
 import uniffi.meshvault_ffi.generatePassword
 import uniffi.meshvault_ffi.openVaultPassword
 import uniffi.meshvault_ffi.openVaultRecovery
@@ -125,6 +129,39 @@ object VaultRepository {
 
     fun generateSecurePassword(length: Int = 24, includeSymbols: Boolean = true): String =
         generatePassword(length.toUInt(), includeSymbols)
+
+    fun generatePassphrase(wordCount: Int = 5, separator: String = "-"): String =
+        generatePassphraseWords(wordCount.toUInt(), separator)
+
+    fun estimateStrengthBits(password: String): Double =
+        runCatching { estimatePasswordStrength(password) }.getOrDefault(0.0)
+
+    suspend fun importPasswordsCsv(csvContent: String): FfiCsvImportReport =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Сейф заблокирован — разблокируйте MeshVault" }
+            h.importPasswordsCsv(csvContent)
+        }
+
+    suspend fun exportEncryptedBackupToUri(context: Context, destUri: Uri) =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Сейф заблокирован" }
+            val dir = File(context.cacheDir, "vault_backups").apply { mkdirs() }
+            val tempDb = File(dir, "mv_backup_${System.currentTimeMillis()}.db")
+            if (tempDb.exists()) tempDb.delete()
+            try {
+                h.exportEncryptedBackup(tempDb.absolutePath)
+                val out = context.contentResolver.openOutputStream(destUri)
+                    ?: error("Не удалось открыть файл для записи")
+                out.use { stream ->
+                    tempDb.inputStream().use { input ->
+                        input.copyTo(stream, bufferSize = 65_536)
+                    }
+                    stream.flush()
+                }
+            } finally {
+                tempDb.delete()
+            }
+        }
 
     suspend fun computeTotp(entryId: String, unixSeconds: Long): FfiTotpResult? =
         withContext(Dispatchers.IO) {

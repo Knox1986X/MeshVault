@@ -1,20 +1,28 @@
 package ai.meshvault.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -39,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,8 +57,12 @@ import ai.meshvault.data.VaultRepository
 import ai.meshvault.p2p.P2pPairingCodec
 import ai.meshvault.p2p.P2pPairingPayload
 import ai.meshvault.p2p.P2pSyncManager
+import ai.meshvault.qr.QrTools
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.meshvault_ffi.FfiBackendHealth
+import java.io.File
 
 @Composable
 fun MeshAndP2pScreen(
@@ -60,6 +73,7 @@ fun MeshAndP2pScreen(
     onMessage: (String) -> Unit,
     onSyncCompleted: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val p2pStatus by p2pManager.status.collectAsState()
     val discoveredPeers by p2pManager.discovery.peers.collectAsState()
@@ -70,6 +84,82 @@ fun MeshAndP2pScreen(
     var showPairInput by remember { mutableStateOf(false) }
     var pairUriText by remember { mutableStateOf("") }
     var pendingVerifyPayload by remember { mutableStateOf<P2pPairingPayload?>(null) }
+    var pendingQrCaptureFile by remember { mutableStateOf<File?>(null) }
+
+    fun handleDecodedPairingQr(rawQr: String?) {
+        if (rawQr == null) {
+            onMessage("QR-код не распознан — поднесите камеру ближе или выберите фото с QR")
+            return
+        }
+        P2pPairingCodec.decode(rawQr)
+            .onSuccess {
+                showPairInput = false
+                pendingVerifyPayload = it
+            }
+            .onFailure { onMessage("Неверный P2P QR: ${it.message}") }
+    }
+
+    val takePairQrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { ok ->
+        val file = pendingQrCaptureFile
+        pendingQrCaptureFile = null
+        if (!ok || file == null) {
+            file?.delete()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                try {
+                    QrTools.decodeQrFromFile(file)
+                } finally {
+                    file.delete()
+                }
+            }
+            handleDecodedPairingQr(decoded)
+        }
+    }
+
+    val pickPairQrLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) { QrTools.decodeQrFromUri(context, pickedUri) }
+            handleDecodedPairingQr(decoded)
+        }
+    }
+
+    val pickPairQrFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) { QrTools.decodeQrFromUri(context, pickedUri) }
+            handleDecodedPairingQr(decoded)
+        }
+    }
+
+    fun launchCameraQrScan() {
+        runCatching {
+            val (file, capUri) = QrTools.createCaptureUri(context)
+            pendingQrCaptureFile = file
+            takePairQrLauncher.launch(capUri)
+        }.onFailure { err ->
+            pendingQrCaptureFile?.delete()
+            pendingQrCaptureFile = null
+            onMessage("Камера недоступна: ${err.message ?: err.javaClass.simpleName}")
+        }
+    }
+
+    fun launchPhotoQrScan() {
+        runCatching {
+            pickPairQrLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }.onFailure {
+            runCatching { pickPairQrFallbackLauncher.launch("image/*") }
+                .onFailure { err -> onMessage("Не удалось выбрать изображение: ${err.message}") }
+        }
+    }
 
     var oauthDialogProvider by remember { mutableStateOf<OAuthCloudProvider?>(null) }
     var showTeraBoxDialog by remember { mutableStateOf(false) }
@@ -125,23 +215,45 @@ fun MeshAndP2pScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
+                        onClick = { launchCameraQrScan() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Скан QR")
+                    }
+                    OutlinedButton(
                         onClick = {
                             if (!p2pStatus.listenerRunning) p2pManager.startListenerAndDiscovery()
                             showMyQr = true
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null)
-                        Spacer(Modifier.padding(2.dp))
-                        Text("My QR")
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Мой QR")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { launchPhotoQrScan() },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("QR из фото", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = { showPairInput = true },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                     ) {
-                        Icon(Icons.Default.Devices, contentDescription = null)
-                        Spacer(Modifier.padding(2.dp))
-                        Text("Pair URI")
+                        Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ввести URI", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -329,14 +441,26 @@ fun MeshAndP2pScreen(
     if (showPairInput) {
         AlertDialog(
             onDismissRequest = { showPairInput = false },
-            title = { Text("Connect CachyOS / Peer") },
+            title = { Text("Подключить CachyOS / Устройство") },
             text = {
-                OutlinedTextField(
-                    value = pairUriText,
-                    onValueChange = { pairUriText = it },
-                    label = { Text("Paste mvpair://v1?... URI from PC") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pairUriText,
+                        onValueChange = { pairUriText = it },
+                        label = { Text("Вставьте mvpair://v1?... с ПК") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { launchCameraQrScan() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Скан QR") }
+                        OutlinedButton(
+                            onClick = { launchPhotoQrScan() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Из фото") }
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -345,11 +469,11 @@ fun MeshAndP2pScreen(
                             pendingVerifyPayload = it
                             showPairInput = false
                         }
-                        .onFailure { onMessage(it.message ?: "Invalid pairing URI") }
-                }) { Text("Verify SAS") }
+                        .onFailure { onMessage(it.message ?: "Неверный URI сопряжения") }
+                }) { Text("Сверить SAS") }
             },
             dismissButton = {
-                TextButton(onClick = { showPairInput = false }) { Text("Cancel") }
+                TextButton(onClick = { showPairInput = false }) { Text("Отмена") }
             }
         )
     }
