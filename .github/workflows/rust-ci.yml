@@ -38,6 +38,10 @@ jobs:
             exit 1
           fi
       - name: Run Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          if ! cargo clippy --all-targets -- -D warnings; then
+            cargo clippy --all-targets --message-format=short -- -D warnings 2>&1 | head -n 40 | sed 's/^/::error::/'
+            exit 1
+          fi
       - name: Run workspace unit & integration tests
         run: cargo test --all-targets

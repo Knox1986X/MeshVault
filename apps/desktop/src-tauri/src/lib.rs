@@ -431,6 +431,10 @@ async fn run_audit(state: State<'_, AppState>) -> Result<VaultAuditReport, Strin
     Ok(sess.run_audit())
 }
 
+fn format_asset_stream_url(id: Uuid) -> String {
+    format!("mvmedia://localhost/asset/{id}")
+}
+
 #[tauri::command]
 async fn list_media(state: State<'_, AppState>) -> Result<Vec<MediaDto>, String> {
     let guard = state.session.lock().await;
@@ -439,10 +443,7 @@ async fn list_media(state: State<'_, AppState>) -> Result<Vec<MediaDto>, String>
         .list_gallery_nodes()
         .into_iter()
         .map(|g| {
-            let cover_stream_url = match g.cover_asset_id {
-                Some(cid) => Some(format!("mvmedia://localhost/asset/{cid}")),
-                None => None,
-            };
+            let cover_stream_url = g.cover_asset_id.map(format_asset_stream_url);
             MediaDto {
                 id: g.id.to_string(),
                 name: g.name,
@@ -615,10 +616,10 @@ async fn ingest_media_bytes(
 }
 
 fn is_appimage_asset(a: &serde_json::Value) -> bool {
-    match a["name"].as_str() {
-        Some(n) => n.ends_with(".AppImage"),
-        None => false,
-    }
+    let Some(n) = a["name"].as_str() else {
+        return false;
+    };
+    n.ends_with(".AppImage")
 }
 
 #[tauri::command]

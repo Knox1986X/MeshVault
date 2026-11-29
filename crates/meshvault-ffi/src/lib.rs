@@ -247,6 +247,10 @@ fn parse_secret_kind(kind: &str) -> SecretItemKind {
     }
 }
 
+fn default_gallery_albums() -> Vec<String> {
+    vec!["Encrypted Gallery".into()]
+}
+
 #[uniffi::export]
 impl MeshVaultHandle {
     pub fn lock_vault(&self) {
@@ -822,10 +826,7 @@ impl MeshVaultHandle {
             let parent_album = parent_uuid
                 .and_then(|pid| sess.state.nodes.get(&pid))
                 .map(|n| vec![n.name.value.clone()]);
-            let albums = match parent_album {
-                Some(list) => list,
-                None => vec!["Encrypted Gallery".into()],
-            };
+            let albums = parent_album.unwrap_or_else(default_gallery_albums);
             sess.upsert_node(VaultNode {
                 id: asset_id,
                 kind,

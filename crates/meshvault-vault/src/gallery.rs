@@ -38,16 +38,33 @@ fn sanitize_segment(raw: &str) -> Option<String> {
     }
 }
 
-fn cmp_vault_nodes(a: &&VaultNode, b: &&VaultNode) -> std::cmp::Ordering {
+fn cmp_vault_nodes(a: &VaultNode, b: &VaultNode) -> std::cmp::Ordering {
     let an = a.name.value.to_ascii_lowercase();
     let bn = b.name.value.to_ascii_lowercase();
     an.cmp(&bn).then_with(|| a.id.cmp(&b.id))
 }
 
+struct FolderCoverStats {
+    cover_thumb_b64: Option<String>,
+    cover_asset_id: Option<Uuid>,
+    media_count: u32,
+    subfolder_count: u32,
+}
+
+fn should_replace_cover(
+    current: Option<&(Option<String>, Uuid)>,
+    candidate_thumb: Option<&String>,
+) -> bool {
+    match current {
+        None => true,
+        Some((prev_thumb, _)) => prev_thumb.is_none() && candidate_thumb.is_some(),
+    }
+}
+
 fn resolve_folder_cover(
     folder_id: Uuid,
     children_map: &HashMap<Option<Uuid>, Vec<&VaultNode>>,
-) -> (Option<String>, Option<Uuid>, u32, u32) {
+) -> FolderCoverStats {
     let mut visited = HashSet::new();
     let mut queue = VecDeque::new();
     visited.insert(folder_id);
@@ -63,7 +80,7 @@ fn resolve_folder_cover(
             continue;
         };
         let mut sorted: Vec<&VaultNode> = children.clone();
-        sorted.sort_by(cmp_vault_nodes);
+        sorted.sort_by(|a, b| cmp_vault_nodes(a, b));
 
         for child in sorted {
             match child.kind {
@@ -79,11 +96,7 @@ fn resolve_folder_cover(
                     media_count = media_count.saturating_add(1);
                     let media_ref = child.media.value.as_ref();
                     let thumb = media_ref.and_then(|m| m.micro_thumb_b64.clone());
-                    let replace = match best_photo.as_ref() {
-                        None => true,
-                        Some((prev_thumb, _)) => prev_thumb.is_none() && thumb.is_some(),
-                    };
-                    if replace {
+                    if should_replace_cover(best_photo.as_ref(), thumb.as_ref()) {
                         best_photo = Some((thumb, child.id));
                     }
                 }
@@ -91,11 +104,7 @@ fn resolve_folder_cover(
                     media_count = media_count.saturating_add(1);
                     let media_ref = child.media.value.as_ref();
                     let thumb = media_ref.and_then(|m| m.micro_thumb_b64.clone());
-                    let replace = match best_video.as_ref() {
-                        None => true,
-                        Some((prev_thumb, _)) => prev_thumb.is_none() && thumb.is_some(),
-                    };
-                    if replace {
+                    if should_replace_cover(best_video.as_ref(), thumb.as_ref()) {
                         best_video = Some((thumb, child.id));
                     }
                 }
@@ -105,8 +114,18 @@ fn resolve_folder_cover(
 
     let chosen = best_photo.or(best_video);
     match chosen {
-        Some((thumb, aid)) => (thumb, Some(aid), media_count, subfolder_count),
-        None => (None, None, media_count, subfolder_count),
+        Some((thumb, aid)) => FolderCoverStats {
+            cover_thumb_b64: thumb,
+            cover_asset_id: Some(aid),
+            media_count,
+            subfolder_count,
+        },
+        None => FolderCoverStats {
+            cover_thumb_b64: None,
+            cover_asset_id: None,
+            media_count,
+            subfolder_count,
+        },
     }
 }
 
@@ -140,6 +159,14 @@ fn build_folder_path(node: &VaultNode, nodes_by_id: &HashMap<Uuid, &VaultNode>) 
     parts.join("/")
 }
 
+fn is_active_node(node: &VaultNode) -> bool {
+    !node.deleted.value
+}
+
+fn is_active_folder(node: &VaultNode) -> bool {
+    !node.deleted.value && node.kind == MediaKind::Folder
+}
+
 fn is_folder_named(node: &VaultNode, parent_id: Option<Uuid>, name: &str) -> bool {
     node.kind == MediaKind::Folder && node.parent_id == parent_id && node.name.value == name
 }
@@ -152,10 +179,7 @@ impl VaultSession {
         path_segments: &[String],
     ) -> Result<Option<Uuid>> {
         if let Some(pid) = base_parent_id {
-            let valid = match self.state.nodes.get(&pid) {
-                Some(n) => !n.deleted.value && n.kind == MediaKind::Folder,
-                None => false,
-            };
+            let valid = self.state.nodes.get(&pid).is_some_and(is_active_folder);
             if !valid {
                 return Err(VaultError::NotFound(format!("parent folder {pid}")));
             }
@@ -195,10 +219,7 @@ impl VaultSession {
 
     /// Tombstone a gallery node (and any nested descendants if `node_id` is a folder).
     pub fn delete_media_node_recursive(&mut self, node_id: Uuid) -> Result<usize> {
-        let exists = match self.state.nodes.get(&node_id) {
-            Some(n) => !n.deleted.value,
-            None => false,
-        };
+        let exists = self.state.nodes.get(&node_id).is_some_and(is_active_node);
         if !exists {
             return Err(VaultError::NotFound(node_id.to_string()));
         }
@@ -237,10 +258,7 @@ impl VaultSession {
         new_name: Option<String>,
     ) -> Result<()> {
         if let Some(pid) = new_parent_id {
-            let valid_parent = match self.state.nodes.get(&pid) {
-                Some(n) => !n.deleted.value && n.kind == MediaKind::Folder,
-                None => false,
-            };
+            let valid_parent = self.state.nodes.get(&pid).is_some_and(is_active_folder);
             if !valid_parent {
                 return Err(VaultError::NotFound(format!("destination folder {pid}")));
             }
@@ -274,8 +292,7 @@ impl VaultSession {
             let folder_path = build_folder_path(node, &nodes_by_id);
             match node.kind {
                 MediaKind::Folder => {
-                    let (cover_thumb_b64, cover_asset_id, media_count, subfolder_count) =
-                        resolve_folder_cover(node.id, &children_map);
+                    let stats = resolve_folder_cover(node.id, &children_map);
                     let direct_count = children_map.get(&Some(node.id)).map_or(0, Vec::len) as u32;
                     out.push(GalleryNodeSummary {
                         id: node.id,
@@ -287,11 +304,11 @@ impl VaultSession {
                         total_bytes: 0,
                         chunk_count: 0,
                         micro_thumb_b64: None,
-                        cover_thumb_b64,
-                        cover_asset_id,
+                        cover_thumb_b64: stats.cover_thumb_b64,
+                        cover_asset_id: stats.cover_asset_id,
                         child_count: direct_count,
-                        media_count,
-                        subfolder_count,
+                        media_count: stats.media_count,
+                        subfolder_count: stats.subfolder_count,
                         albums: node.albums.value.clone(),
                         created_at_ms: node.name.ts.wall_ms as i64,
                     });
