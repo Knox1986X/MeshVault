@@ -478,7 +478,9 @@ async fn ensure_media_folder(
         Some(s) => Some(Uuid::parse_str(s).map_err(|e| e.to_string())?),
         None => None,
     };
-    let leaf = sess.ensure_media_folder(base, &path_segments).map_err(|e| e.to_string())?;
+    let leaf = sess
+        .ensure_media_folder(base, &path_segments)
+        .map_err(|e| e.to_string())?;
     Ok(leaf.map(|u| u.to_string()))
 }
 
@@ -487,7 +489,9 @@ async fn delete_media_node(state: State<'_, AppState>, node_id: String) -> Resul
     let uuid = Uuid::parse_str(&node_id).map_err(|e| e.to_string())?;
     let mut guard = state.session.lock().await;
     let sess = guard.as_mut().ok_or("Vault is locked")?;
-    let n = sess.delete_media_node_recursive(uuid).map_err(|e| e.to_string())?;
+    let n = sess
+        .delete_media_node_recursive(uuid)
+        .map_err(|e| e.to_string())?;
     Ok(n as u32)
 }
 
@@ -650,7 +654,9 @@ async fn check_github_update() -> Result<GitHubUpdateDto, String> {
             .and_then(|a| a["browser_download_url"].as_str())
             .map(ToString::to_string),
         appimage_size: appimg.and_then(|a| a["size"].as_u64()),
-        updated_at: appimg.and_then(|a| a["updated_at"].as_str()).map(ToString::to_string),
+        updated_at: appimg
+            .and_then(|a| a["updated_at"].as_str())
+            .map(ToString::to_string),
     })
 }
 
@@ -670,7 +676,9 @@ async fn generate_ssh_key(
 ) -> Result<String, String> {
     let mut guard = state.session.lock().await;
     let sess = guard.as_mut().ok_or("Vault is locked")?;
-    let (_, pubkey) = sess.generate_and_save_ssh_key(title, username).map_err(|e| e.to_string())?;
+    let (_, pubkey) = sess
+        .generate_and_save_ssh_key(title, username)
+        .map_err(|e| e.to_string())?;
     Ok(pubkey)
 }
 

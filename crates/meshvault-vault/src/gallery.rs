@@ -77,29 +77,25 @@ fn resolve_folder_cover(
                 }
                 MediaKind::Photo => {
                     media_count = media_count.saturating_add(1);
-                    let thumb = child
-                        .media
-                        .value
-                        .as_ref()
-                        .and_then(|m| m.micro_thumb_b64.clone());
-                    if best_photo.is_none()
-                        || (best_photo.as_ref().is_some_and(|(t, _)| t.is_none())
-                            && thumb.is_some())
-                    {
+                    let media_ref = child.media.value.as_ref();
+                    let thumb = media_ref.and_then(|m| m.micro_thumb_b64.clone());
+                    let replace = match best_photo.as_ref() {
+                        None => true,
+                        Some((prev_thumb, _)) => prev_thumb.is_none() && thumb.is_some(),
+                    };
+                    if replace {
                         best_photo = Some((thumb, child.id));
                     }
                 }
                 MediaKind::Video | MediaKind::Document => {
                     media_count = media_count.saturating_add(1);
-                    let thumb = child
-                        .media
-                        .value
-                        .as_ref()
-                        .and_then(|m| m.micro_thumb_b64.clone());
-                    if best_video.is_none()
-                        || (best_video.as_ref().is_some_and(|(t, _)| t.is_none())
-                            && thumb.is_some())
-                    {
+                    let media_ref = child.media.value.as_ref();
+                    let thumb = media_ref.and_then(|m| m.micro_thumb_b64.clone());
+                    let replace = match best_video.as_ref() {
+                        None => true,
+                        Some((prev_thumb, _)) => prev_thumb.is_none() && thumb.is_some(),
+                    };
+                    if replace {
                         best_video = Some((thumb, child.id));
                     }
                 }
@@ -134,19 +130,22 @@ fn build_folder_path(node: &VaultNode, nodes_by_id: &HashMap<Uuid, &VaultNode>) 
     parts.join("/")
 }
 
+fn is_folder_named(node: &VaultNode, parent_id: Option<Uuid>, name: &str) -> bool {
+    node.kind == MediaKind::Folder && node.parent_id == parent_id && node.name.value == name
+}
+
 impl VaultSession {
-    /// Ensure nested encrypted folders exist under `base_parent_id`, returning the leaf folder UUID.
+    /// Ensure nested encrypted folders exist under `base_parent_id`.
     pub fn ensure_media_folder(
         &mut self,
         base_parent_id: Option<Uuid>,
         path_segments: &[String],
     ) -> Result<Option<Uuid>> {
         if let Some(pid) = base_parent_id {
-            let valid = self
-                .state
-                .nodes
-                .get(&pid)
-                .is_some_and(|n| !n.deleted.value && n.kind == MediaKind::Folder);
+            let valid = matches!(
+                self.state.nodes.get(&pid),
+                Some(n) if !n.deleted.value && n.kind == MediaKind::Folder
+            );
             if !valid {
                 return Err(VaultError::NotFound(format!("parent folder {pid}")));
             }
@@ -157,13 +156,10 @@ impl VaultSession {
             let Some(seg) = sanitize_segment(raw_seg) else {
                 continue;
             };
-            let existing_id = self
-                .state
-                .active_nodes()
+            let active = self.state.active_nodes();
+            let existing_id = active
                 .into_iter()
-                .find(|n| {
-                    n.kind == MediaKind::Folder && n.parent_id == current && n.name.value == seg
-                })
+                .find(|n| is_folder_named(n, current, &seg))
                 .map(|n| n.id);
 
             if let Some(id) = existing_id {
@@ -189,11 +185,10 @@ impl VaultSession {
 
     /// Tombstone a gallery node (and any nested descendants if `node_id` is a folder).
     pub fn delete_media_node_recursive(&mut self, node_id: Uuid) -> Result<usize> {
-        let exists = self
-            .state
-            .nodes
-            .get(&node_id)
-            .is_some_and(|n| !n.deleted.value);
+        let exists = matches!(
+            self.state.nodes.get(&node_id),
+            Some(n) if !n.deleted.value
+        );
         if !exists {
             return Err(VaultError::NotFound(node_id.to_string()));
         }
@@ -232,22 +227,19 @@ impl VaultSession {
         new_name: Option<String>,
     ) -> Result<()> {
         if let Some(pid) = new_parent_id {
-            let valid_parent = self
-                .state
-                .nodes
-                .get(&pid)
-                .is_some_and(|n| !n.deleted.value && n.kind == MediaKind::Folder);
+            let valid_parent = matches!(
+                self.state.nodes.get(&pid),
+                Some(n) if !n.deleted.value && n.kind == MediaKind::Folder
+            );
             if !valid_parent {
                 return Err(VaultError::NotFound(format!("destination folder {pid}")));
             }
         }
-        let mut node = self
-            .state
-            .nodes
-            .get(&node_id)
-            .filter(|n| !n.deleted.value)
-            .cloned()
-            .ok_or_else(|| VaultError::NotFound(node_id.to_string()))?;
+        let found = self.state.nodes.get(&node_id).cloned();
+        let mut node = match found {
+            Some(n) if !n.deleted.value => n,
+            _ => return Err(VaultError::NotFound(node_id.to_string())),
+        };
 
         let ts = self.next_timestamp();
         node.parent_id = new_parent_id;
@@ -347,17 +339,11 @@ mod tests {
             VaultSession::create(&db, b"Master!Gallery9", "Pixel-9", Argon2Params::fast_test())
                 .unwrap();
 
-        let root_folder = sess
-            .ensure_media_folder(None, &["Trip".into(), "Day1".into()])
-            .unwrap()
-            .unwrap();
+        let created_dir = sess.ensure_media_folder(None, &["Trip".into(), "Day1".into()]);
+        let root_folder = created_dir.unwrap().unwrap();
         // Idempotent lookup returns the exact same leaf folder ID
-        assert_eq!(
-            sess.ensure_media_folder(None, &["Trip".into(), "Day1".into()])
-                .unwrap()
-                .unwrap(),
-            root_folder
-        );
+        let same_dir = sess.ensure_media_folder(None, &["Trip".into(), "Day1".into()]);
+        assert_eq!(same_dir.unwrap(), Some(root_folder));
 
         let ts = sess.next_timestamp();
         let photo_id = Uuid::new_v4();
@@ -396,10 +382,8 @@ mod tests {
         assert_eq!(items.len(), 3);
         let trip = items.iter().find(|i| i.name == "Trip").unwrap();
         assert_eq!(trip.kind, MediaKind::Folder);
-        assert_eq!(
-            trip.cover_thumb_b64.as_deref(),
-            Some("data:image/webp;base64,AAAA")
-        );
+        let expected_thumb = Some("data:image/webp;base64,AAAA");
+        assert_eq!(trip.cover_thumb_b64.as_deref(), expected_thumb);
         assert_eq!(trip.cover_asset_id, Some(photo_id));
         assert_eq!(trip.media_count, 1);
         assert_eq!(trip.subfolder_count, 1);

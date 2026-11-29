@@ -1183,11 +1183,13 @@ mod tests {
         assert_eq!(items.len(), 3);
         let vacation = items.iter().find(|i| i.name == "Vacation").unwrap();
         assert_eq!(vacation.kind, "Folder");
-        assert_eq!(vacation.cover_thumb_b64.as_deref(), Some("data:image/webp;base64,ROME"));
+        let expected_thumb = Some("data:image/webp;base64,ROME");
+        assert_eq!(vacation.cover_thumb_b64.as_deref(), expected_thumb);
         assert_eq!(vacation.cover_asset_id.as_deref(), Some(photo_id.as_str()));
         assert_eq!(vacation.media_count, 1);
 
-        let ssh_id = handle.generate_ssh_key("Homelab".into(), "root".into()).unwrap();
+        let res = handle.generate_ssh_key("Homelab".into(), "root".into());
+        let ssh_id = res.unwrap();
         assert_eq!(handle.list_secrets().unwrap().len(), 1);
         handle.delete_secret(ssh_id).unwrap();
         assert!(handle.list_secrets().unwrap().is_empty());
