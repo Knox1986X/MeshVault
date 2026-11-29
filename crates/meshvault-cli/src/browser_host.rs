@@ -2,7 +2,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use meshvault_vault::{
     VaultSession,
     browser_bridge::{
@@ -112,7 +112,7 @@ pub async fn run_stdio_native_host(socket_override: Option<&Path>) -> Result<()>
     #[cfg(not(unix))]
     {
         let _ = socket_override;
-        bail!("browser native messaging host requires a Unix domain socket on Linux/macOS");
+        anyhow::bail!("browser native messaging host requires a Unix domain socket on Linux/macOS");
     }
 
     #[cfg(unix)]
@@ -213,7 +213,7 @@ pub async fn serve_headless_browser_socket(
     _socket_path: &Path,
     _session: VaultSession,
 ) -> Result<()> {
-    bail!("headless browser Unix socket server requires Unix/Linux");
+    anyhow::bail!("headless browser Unix socket server requires Unix/Linux");
 }
 
 #[cfg(test)]

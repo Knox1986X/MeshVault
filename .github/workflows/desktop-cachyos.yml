@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: write
-  checks: write
 
 jobs:
   desktop-ui-and-tauri:
@@ -39,21 +38,14 @@ jobs:
           npm test
           npm run build
       - name: Check Tauri Rust backend
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo check -p meshvault-desktop 2>&1 | tee /tmp/ci-desktop.log
+        run: cargo check -p meshvault-desktop
       - name: Build CLI + Tauri Desktop .AppImage + Browser Extension Bundles
-        shell: bash
         env:
           NO_STRIP: "true"
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          set -o pipefail
-          {
-            cargo build --release --locked -p meshvault-cli
-            (cd apps/desktop && npx tauri build --bundles appimage)
-          } 2>&1 | tee -a /tmp/ci-desktop.log
+          cargo build --release --locked -p meshvault-cli
+          (cd apps/desktop && npx tauri build --bundles appimage)
 
           mkdir -p dist-linux
           cp target/release/meshvault dist-linux/meshvault-linux-x86_64
@@ -96,26 +88,3 @@ jobs:
           fi
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/preview-latest" -f "sha=${GITHUB_SHA}" -F force=true || true
           gh release upload preview-latest dist-linux/* --clobber
-      - name: Publish desktop failure diagnostics
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          log = open("/tmp/ci-desktop.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci-desktop.log") else "No log"
-          payload = json.dumps({
-              "name": f"ci-diag-desktop-{os.environ.get('GITHUB_EVENT_NAME', 'run')}",
-              "head_sha": os.environ["GITHUB_SHA"],
-              "status": "completed",
-              "conclusion": "neutral",
-              "output": {"title": "Desktop CI Log", "summary": "Captured failure tail", "text": log},
-          }).encode()
-          req = urllib.request.Request(
-              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
-              data=payload,
-              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
-              method="POST",
-          )
-          urllib.request.urlopen(req).read()
-          PY
