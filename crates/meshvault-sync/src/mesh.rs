@@ -264,7 +264,11 @@ impl MeshRouter {
         }
 
         for span in &media.chunks {
-            let key = format!("chunks/{}/{}.mvch", &span.chunk_id_hex[..2], span.chunk_id_hex);
+            let key = format!(
+                "chunks/{}/{}.mvch",
+                &span.chunk_id_hex[..2],
+                span.chunk_id_hex
+            );
             let mut total_acks = 0usize;
             let mut remote_acks = 0usize;
             for (is_remote, keys) in &backend_keys {
@@ -386,13 +390,17 @@ impl MeshRouter {
 
         for (span, local_start, take_len) in spans {
             let cache_key = format!("{}:{}", asset_id, span.chunk_id_hex);
-            let plain_chunk = if let Some(cached) = self.decrypted_cache.lock().unwrap().get(&cache_key) {
+            let plain_chunk = if let Some(cached) =
+                self.decrypted_cache.lock().unwrap().get(&cache_key)
+            {
                 cached
             } else {
-                let blob_key = format!("chunks/{}/{}.mvch", &span.chunk_id_hex[..2], span.chunk_id_hex);
-                let enc_bytes = self
-                    .get_failover(StorageTier::Cold, &blob_key)
-                    .await?;
+                let blob_key = format!(
+                    "chunks/{}/{}.mvch",
+                    &span.chunk_id_hex[..2],
+                    span.chunk_id_hex
+                );
+                let enc_bytes = self.get_failover(StorageTier::Cold, &blob_key).await?;
                 let cid_bytes: [u8; 32] = hex::decode(&span.chunk_id_hex)
                     .map_err(|e| SyncError::Backend("mesh".into(), e.to_string()))?
                     .try_into()
@@ -493,9 +501,12 @@ mod tests {
     #[tokio::test]
     async fn tiered_multicloud_media_ingest_and_seekable_range_read() {
         let dir = tempdir().unwrap();
-        let gdrive_sim = Arc::new(LocalFsBackend::new("gdrive", dir.path().join("gdrive")).unwrap());
-        let dropbox_sim = Arc::new(LocalFsBackend::new("dropbox", dir.path().join("dropbox")).unwrap());
-        let terabox_sim = Arc::new(LocalFsBackend::new("terabox", dir.path().join("terabox")).unwrap());
+        let gdrive_sim =
+            Arc::new(LocalFsBackend::new("gdrive", dir.path().join("gdrive")).unwrap());
+        let dropbox_sim =
+            Arc::new(LocalFsBackend::new("dropbox", dir.path().join("dropbox")).unwrap());
+        let terabox_sim =
+            Arc::new(LocalFsBackend::new("terabox", dir.path().join("terabox")).unwrap());
 
         let mut router = MeshRouter::new(ReplicationPolicy::Tiered {
             hot_targets: vec!["gdrive".into(), "dropbox".into()],

@@ -1,6 +1,6 @@
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit, Payload},
 };
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::{
     error::{CryptoError, Result},
     keys::random_bytes,
-    signing::{verify_strict, DeviceSigningKey},
+    signing::{DeviceSigningKey, verify_strict},
 };
 
 pub const P2P_PROTOCOL_MAGIC: &[u8; 6] = b"MVP2P1";
@@ -111,7 +111,8 @@ impl P2pInitiatorState {
             &resp.nonce,
         );
 
-        let expected_psk_r = *blake3::keyed_hash(k_p2p_psk, &transcript_tag_input(b"R", &transcript)).as_bytes();
+        let expected_psk_r =
+            *blake3::keyed_hash(k_p2p_psk, &transcript_tag_input(b"R", &transcript)).as_bytes();
         if resp.psk_tag.ct_eq(&expected_psk_r).unwrap_u8() != 1 {
             return Err(CryptoError::AuthFailed);
         }
@@ -167,7 +168,12 @@ impl P2pResponderPending {
         if hello.vault_id != *local_vault_id {
             return Err(CryptoError::AuthFailed);
         }
-        let hello_msg = initiator_hello_bytes(&hello.vault_id, &hello.device_id, &hello.eph_pub, &hello.nonce);
+        let hello_msg = initiator_hello_bytes(
+            &hello.vault_id,
+            &hello.device_id,
+            &hello.eph_pub,
+            &hello.nonce,
+        );
         let expected_psk = *blake3::keyed_hash(k_p2p_psk, &hello_msg).as_bytes();
         if hello.psk_tag.ct_eq(&expected_psk).unwrap_u8() != 1 {
             return Err(CryptoError::AuthFailed);
@@ -266,8 +272,8 @@ impl P2pSessionKeys {
         aad[0..6].copy_from_slice(P2P_PROTOCOL_MAGIC);
         aad[6..14].copy_from_slice(&seq.to_le_bytes());
 
-        let cipher =
-            XChaCha20Poly1305::new_from_slice(&self.tx_key).map_err(|_| CryptoError::EncryptFailed)?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&self.tx_key)
+            .map_err(|_| CryptoError::EncryptFailed)?;
         let ct = cipher
             .encrypt(
                 XNonce::from_slice(&nonce),
@@ -281,7 +287,11 @@ impl P2pSessionKeys {
     }
 
     /// Decrypt and verify anti-replay sequence number of an incoming P2P frame.
-    pub fn open_frame(&mut self, nonce: &[u8; 24], ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    pub fn open_frame(
+        &mut self,
+        nonce: &[u8; 24],
+        ciphertext: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>> {
         let expected_seq = self.rx_seq;
         let msg_seq = u64::from_le_bytes(nonce[0..8].try_into().unwrap());
         if msg_seq != expected_seq {

@@ -1,6 +1,6 @@
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit, Payload},
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -150,7 +150,9 @@ pub fn open_pack(
     envelope: &[u8],
 ) -> Result<Vec<PackEntry>> {
     if envelope.len() < PACK_HEADER_LEN + AEAD_TAG_LEN {
-        return Err(CryptoError::MalformedEnvelope("MVPK envelope truncated".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "MVPK envelope truncated".into(),
+        ));
     }
     if &envelope[0..4] != PACK_MAGIC || envelope[4] != PACK_VERSION || envelope[5..8] != [0, 0, 0] {
         return Err(CryptoError::MalformedEnvelope("Invalid MVPK header".into()));

@@ -124,7 +124,10 @@ pub fn audit_vault(entries: &[&SecretEntry]) -> VaultAuditReport {
 
         for rule in &entry.uris.value {
             let lower = rule.uri.trim().to_ascii_lowercase();
-            if lower.starts_with("http://") && !lower.starts_with("http://localhost") && !lower.starts_with("http://127.0.0.1") {
+            if lower.starts_with("http://")
+                && !lower.starts_with("http://localhost")
+                && !lower.starts_with("http://127.0.0.1")
+            {
                 insecure_uri_count += 1;
                 findings.push(AuditFinding {
                     entry_id: entry.id,
@@ -140,7 +143,10 @@ pub fn audit_vault(entries: &[&SecretEntry]) -> VaultAuditReport {
                     title: entry.title.value.clone(),
                     severity: AuditSeverity::Warning,
                     code: "IDN_PUNYCODE_URI".into(),
-                    message: format!("Punycode/homograph domain requires verification: {}", rule.uri),
+                    message: format!(
+                        "Punycode/homograph domain requires verification: {}",
+                        rule.uri
+                    ),
                 });
             }
         }
@@ -157,7 +163,11 @@ pub fn audit_vault(entries: &[&SecretEntry]) -> VaultAuditReport {
                     title: title.clone(),
                     severity: AuditSeverity::Critical,
                     code: "REUSED_PASSWORD".into(),
-                    message: format!("Password shared across {} accounts ({})", group.len(), titles.join(", ")),
+                    message: format!(
+                        "Password shared across {} accounts ({})",
+                        group.len(),
+                        titles.join(", ")
+                    ),
                 });
             }
         }
@@ -170,7 +180,10 @@ pub fn audit_vault(entries: &[&SecretEntry]) -> VaultAuditReport {
         entropy_sum / total_logins as f64
     };
 
-    let penalty = (weak_count * 15) + (reused_groups * 18) + (insecure_uri_count * 6) + (missing_totp_count * 2);
+    let penalty = (weak_count * 15)
+        + (reused_groups * 18)
+        + (insecure_uri_count * 6)
+        + (missing_totp_count * 2);
     let score = 100usize.saturating_sub(penalty).min(100) as u8;
 
     VaultAuditReport {

@@ -1,7 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit, Payload},
 };
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
@@ -228,8 +228,8 @@ impl KeyEnvelope {
     }
 
     pub fn unwrap(&self, wrapping_key: &[u8; 32], vault_id: &[u8; 16]) -> Result<VaultRootKey> {
-        let cipher = XChaCha20Poly1305::new_from_slice(wrapping_key)
-            .map_err(|_| CryptoError::AuthFailed)?;
+        let cipher =
+            XChaCha20Poly1305::new_from_slice(wrapping_key).map_err(|_| CryptoError::AuthFailed)?;
         let aad = Self::build_aad(vault_id, &self.label);
         let pt = Zeroizing::new(
             cipher
@@ -342,7 +342,8 @@ impl RecoveryKey {
         let mut key = [0u8; 32];
         key.copy_from_slice(&raw[..32]);
         let expected_chk = blake3::hash(&key);
-        if subtle::ConstantTimeEq::ct_eq(&raw[32..34], &expected_chk.as_bytes()[..2]).unwrap_u8() != 1
+        if subtle::ConstantTimeEq::ct_eq(&raw[32..34], &expected_chk.as_bytes()[..2]).unwrap_u8()
+            != 1
         {
             return Err(CryptoError::InvalidRecoveryKey);
         }

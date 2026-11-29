@@ -9,8 +9,7 @@ use tokio::sync::RwLock;
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     error::{Result, SyncError},
 };
@@ -67,7 +66,9 @@ pub struct DropboxBackend {
 
 impl DropboxBackend {
     pub fn new(cfg: DropboxConfig) -> Result<Self> {
-        let http = Client::builder().timeout(Duration::from_secs(120)).build()?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()?;
         Ok(Self {
             cfg,
             http,
@@ -141,7 +142,8 @@ impl StorageBackend for DropboxBackend {
             supports_resumable_upload: true,
             max_single_put_bytes: 150 * 1024 * 1024,
             is_experimental: false,
-            notes: "Dropbox API v2 with OAuth2 PKCE refresh, upload sessions & HTTP Range reads".into(),
+            notes: "Dropbox API v2 with OAuth2 PKCE refresh, upload sessions & HTTP Range reads"
+                .into(),
         }
     }
 
@@ -292,7 +294,10 @@ impl StorageBackend for DropboxBackend {
                     .bearer_auth(&token)
                     .send()
                     .await;
-                let ok = resp.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
+                let ok = resp
+                    .as_ref()
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false);
                 Ok(BackendHealth {
                     backend_id: self.cfg.id.clone(),
                     provider: ProviderKind::Dropbox,

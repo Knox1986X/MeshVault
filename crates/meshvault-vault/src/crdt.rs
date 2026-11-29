@@ -124,7 +124,8 @@ impl SecretEntry {
         self.ssh_private_pem.merge(other.ssh_private_pem);
         self.ssh_public_openssh.merge(other.ssh_public_openssh);
         self.passkey_rp_id.merge(other.passkey_rp_id);
-        self.passkey_credential_id.merge(other.passkey_credential_id);
+        self.passkey_credential_id
+            .merge(other.passkey_credential_id);
         self.custom_fields.merge(other.custom_fields);
         self.tags.merge(other.tags);
         self.favorite.merge(other.favorite);
@@ -319,10 +320,7 @@ impl VaultCrdtState {
     }
 
     pub fn active_secrets(&self) -> Vec<&SecretEntry> {
-        self.secrets
-            .values()
-            .filter(|s| !s.deleted.value)
-            .collect()
+        self.secrets.values().filter(|s| !s.deleted.value).collect()
     }
 
     pub fn active_nodes(&self) -> Vec<&VaultNode> {
@@ -337,16 +335,28 @@ mod tests {
     #[test]
     fn field_level_crdt_preserves_independent_offline_edits() {
         let id = Uuid::new_v4();
-        let t0 = HlcTimestamp { wall_ms: 100, logical: 0, node_id: 1 };
+        let t0 = HlcTimestamp {
+            wall_ms: 100,
+            logical: 0,
+            node_id: 1,
+        };
         let mut pc = SecretEntry::new_login(id, "GitHub", "knox", "pw1", vec![], t0);
         let mut phone = pc.clone();
 
         // Offline on CachyOS: edit notes
-        let t_pc = HlcTimestamp { wall_ms: 200, logical: 0, node_id: 1 };
+        let t_pc = HlcTimestamp {
+            wall_ms: 200,
+            logical: 0,
+            node_id: 1,
+        };
         pc.notes = LwwField::new("SSH + backup token".into(), t_pc);
 
         // Offline on Android: add TOTP
-        let t_ph = HlcTimestamp { wall_ms: 180, logical: 0, node_id: 2 };
+        let t_ph = HlcTimestamp {
+            wall_ms: 180,
+            logical: 0,
+            node_id: 2,
+        };
         phone.totp = LwwField::new(
             Some(TotpConfig {
                 secret_base32: "JBSWY3DPEHPK3PXP".into(),
@@ -365,9 +375,21 @@ mod tests {
     fn kleppmann_tree_move_prevents_concurrent_cycles() {
         let a = Uuid::new_v4();
         let b = Uuid::new_v4();
-        let t0 = HlcTimestamp { wall_ms: 10, logical: 0, node_id: 1 };
-        let t1 = HlcTimestamp { wall_ms: 20, logical: 0, node_id: 1 };
-        let t2 = HlcTimestamp { wall_ms: 30, logical: 0, node_id: 2 };
+        let t0 = HlcTimestamp {
+            wall_ms: 10,
+            logical: 0,
+            node_id: 1,
+        };
+        let t1 = HlcTimestamp {
+            wall_ms: 20,
+            logical: 0,
+            node_id: 1,
+        };
+        let t2 = HlcTimestamp {
+            wall_ms: 30,
+            logical: 0,
+            node_id: 2,
+        };
 
         let mk_dir = |id, name: &str| VaultNode {
             id,
@@ -426,9 +448,27 @@ mod tests {
             micro_thumb_b64: None,
             preview_chunk_hex: None,
             chunks: vec![
-                ChunkSpan { chunk_id_hex: "c0".into(), plain_offset: 0, plain_len: 1000, pack_id_hex: None, encrypted_len: 1060 },
-                ChunkSpan { chunk_id_hex: "c1".into(), plain_offset: 1000, plain_len: 1000, pack_id_hex: None, encrypted_len: 1060 },
-                ChunkSpan { chunk_id_hex: "c2".into(), plain_offset: 2000, plain_len: 500, pack_id_hex: None, encrypted_len: 560 },
+                ChunkSpan {
+                    chunk_id_hex: "c0".into(),
+                    plain_offset: 0,
+                    plain_len: 1000,
+                    pack_id_hex: None,
+                    encrypted_len: 1060,
+                },
+                ChunkSpan {
+                    chunk_id_hex: "c1".into(),
+                    plain_offset: 1000,
+                    plain_len: 1000,
+                    pack_id_hex: None,
+                    encrypted_len: 1060,
+                },
+                ChunkSpan {
+                    chunk_id_hex: "c2".into(),
+                    plain_offset: 2000,
+                    plain_len: 500,
+                    pack_id_hex: None,
+                    encrypted_len: 560,
+                },
             ],
         };
         let spans = meta.resolve_byte_range(900, 1200);

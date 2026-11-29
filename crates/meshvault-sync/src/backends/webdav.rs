@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     error::{Result, SyncError},
 };
@@ -30,7 +29,9 @@ pub struct WebDavBackend {
 
 impl WebDavBackend {
     pub fn new(cfg: WebDavConfig) -> Result<Self> {
-        let http = Client::builder().timeout(Duration::from_secs(120)).build()?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()?;
         Ok(Self { cfg, http })
     }
 
@@ -84,7 +85,8 @@ impl StorageBackend for WebDavBackend {
             supports_resumable_upload: false,
             max_single_put_bytes: 512 * 1024 * 1024,
             is_experimental: false,
-            notes: "WebDAV RFC 4918 backend (Nextcloud, Yandex.Disk, Koofr, Hetzner Storage Box)".into(),
+            notes: "WebDAV RFC 4918 backend (Nextcloud, Yandex.Disk, Koofr, Hetzner Storage Box)"
+                .into(),
         }
     }
 
@@ -99,7 +101,10 @@ impl StorageBackend for WebDavBackend {
             .send()
             .await?;
         if resp.status() == StatusCode::UNAUTHORIZED {
-            return Err(SyncError::Unauthorized(self.cfg.id.clone(), "HTTP 401".into()));
+            return Err(SyncError::Unauthorized(
+                self.cfg.id.clone(),
+                "HTTP 401".into(),
+            ));
         }
         let etag = resp
             .headers()
@@ -172,7 +177,9 @@ impl StorageBackend for WebDavBackend {
                         .unwrap_or(&decoded)
                         .trim_start_matches('/')
                         .to_string();
-                    if trimmed.starts_with(prefix) && !out.iter().any(|o: &RemoteObject| o.key == trimmed) {
+                    if trimmed.starts_with(prefix)
+                        && !out.iter().any(|o: &RemoteObject| o.key == trimmed)
+                    {
                         out.push(RemoteObject {
                             key: trimmed,
                             size: 0,
@@ -207,7 +214,10 @@ impl StorageBackend for WebDavBackend {
             .basic_auth(&self.cfg.username, Some(&self.cfg.password))
             .send()
             .await;
-        let ok = resp.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
+        let ok = resp
+            .as_ref()
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
         Ok(BackendHealth {
             backend_id: self.cfg.id.clone(),
             provider: ProviderKind::WebDav,

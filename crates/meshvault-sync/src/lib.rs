@@ -13,4 +13,4 @@ pub use backends::{
 };
 pub use error::{Result, SyncError};
 pub use mesh::{MeshRouter, ReplicationPolicy, StorageTier, SyncReport};
-pub use p2p::{start_p2p_listener, sync_with_p2p_peer, P2pListenerHandle, P2pSyncReport};
+pub use p2p::{P2pListenerHandle, P2pSyncReport, start_p2p_listener, sync_with_p2p_peer};

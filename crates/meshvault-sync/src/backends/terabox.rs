@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     backends::webdav::{WebDavBackend, WebDavConfig},
     error::{Result, SyncError},

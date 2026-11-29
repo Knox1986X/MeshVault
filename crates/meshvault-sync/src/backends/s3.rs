@@ -9,8 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     error::{Result, SyncError},
 };
@@ -35,7 +34,9 @@ pub struct S3Backend {
 
 impl S3Backend {
     pub fn new(cfg: S3Config) -> Result<Self> {
-        let http = Client::builder().timeout(Duration::from_secs(120)).build()?;
+        let http = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()?;
         Ok(Self { cfg, http })
     }
 
@@ -91,9 +92,8 @@ impl S3Backend {
             .as_secs();
         let (date_stamp, amz_date) = format_iso8601_utc(secs);
 
-        let canonical_headers = format!(
-            "host:{host}\nx-amz-content-sha256:{payload_sha256}\nx-amz-date:{amz_date}\n"
-        );
+        let canonical_headers =
+            format!("host:{host}\nx-amz-content-sha256:{payload_sha256}\nx-amz-date:{amz_date}\n");
         let signed_headers = "host;x-amz-content-sha256;x-amz-date";
         let canonical_req = format!(
             "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_sha256}"
@@ -165,7 +165,8 @@ impl StorageBackend for S3Backend {
             supports_resumable_upload: true,
             max_single_put_bytes: 5 * 1024 * 1024 * 1024,
             is_experimental: false,
-            notes: "S3-compatible SigV4 backend (Backblaze B2, Cloudflare R2, MinIO, AWS S3)".into(),
+            notes: "S3-compatible SigV4 backend (Backblaze B2, Cloudflare R2, MinIO, AWS S3)"
+                .into(),
         }
     }
 
@@ -250,10 +251,7 @@ impl StorageBackend for S3Backend {
 
     async fn list_prefix(&self, prefix: &str) -> Result<Vec<RemoteObject>> {
         let full_pref = self.full_key(prefix);
-        let query = format!(
-            "list-type=2&prefix={}",
-            urlencoding::encode(&full_pref)
-        );
+        let query = format!("list-type=2&prefix={}", urlencoding::encode(&full_pref));
         let (url, host, uri) = self.url_and_host("", &query);
         let empty_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
         let (auth, amz_date, sha_hdr) = self.sign_v4("GET", &uri, &query, &host, empty_hash);

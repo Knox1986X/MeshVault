@@ -1,10 +1,11 @@
 use std::sync::{Arc, Mutex as StdMutex};
 
-use meshvault_crypto::keys::{generate_secure_password, Argon2Params};
+use meshvault_crypto::keys::{Argon2Params, generate_secure_password};
 use meshvault_sync::{
-    start_p2p_listener, sync_with_p2p_peer, DropboxBackend, DropboxConfig, GoogleDriveBackend,
-    GoogleDriveConfig, LocalFsBackend, MeshRouter, P2pListenerHandle, ReplicationPolicy, S3Backend,
-    S3Config, StorageTier, TeraBoxBackend, TeraBoxConfig, TeraBoxMode, WebDavBackend, WebDavConfig,
+    DropboxBackend, DropboxConfig, GoogleDriveBackend, GoogleDriveConfig, LocalFsBackend,
+    MeshRouter, P2pListenerHandle, ReplicationPolicy, S3Backend, S3Config, StorageTier,
+    TeraBoxBackend, TeraBoxConfig, TeraBoxMode, WebDavBackend, WebDavConfig, start_p2p_listener,
+    sync_with_p2p_peer,
 };
 use meshvault_vault::{
     crdt::{LwwField, MediaKind, SecretEntry, SecretItemKind, UriMatchMode, UriRule, VaultNode},
@@ -322,9 +323,8 @@ impl MeshVaultHandle {
             let mut guard = self.session.lock().await;
             let sess = guard.as_mut().ok_or(FfiError::Locked)?;
             let item_id = match id {
-                Some(s) => {
-                    Uuid::parse_str(&s).map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?
-                }
+                Some(s) => Uuid::parse_str(&s)
+                    .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?,
                 None => Uuid::new_v4(),
             };
             let ts = sess.next_timestamp();
@@ -366,7 +366,11 @@ impl MeshVaultHandle {
         })
     }
 
-    pub fn compute_totp(&self, entry_id: String, unix_seconds: u64) -> Result<FfiTotpResult, FfiError> {
+    pub fn compute_totp(
+        &self,
+        entry_id: String,
+        unix_seconds: u64,
+    ) -> Result<FfiTotpResult, FfiError> {
         self.runtime.block_on(async {
             let guard = self.session.lock().await;
             let sess = guard.as_ref().ok_or(FfiError::Locked)?;
@@ -618,12 +622,15 @@ impl MeshVaultHandle {
         min_cold_acks: u32,
     ) -> Result<(), FfiError> {
         self.runtime.block_on(async {
-            self.router.write().await.set_policy(ReplicationPolicy::Tiered {
-                hot_targets,
-                cold_targets,
-                min_hot_acks: (min_hot_acks as usize).max(1),
-                min_cold_acks: (min_cold_acks as usize).max(1),
-            });
+            self.router
+                .write()
+                .await
+                .set_policy(ReplicationPolicy::Tiered {
+                    hot_targets,
+                    cold_targets,
+                    min_hot_acks: (min_hot_acks as usize).max(1),
+                    min_cold_acks: (min_cold_acks as usize).max(1),
+                });
         });
         Ok(())
     }
@@ -770,8 +777,9 @@ impl MeshVaultHandle {
         let dev_uuid = Uuid::parse_str(&device_id)
             .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
         let vk_clean = verifying_key_hex.trim().to_ascii_lowercase();
-        let vk_bytes = hex::decode(&vk_clean)
-            .map_err(|e| FfiError::InvalidInput { msg: format!("bad verifying key hex: {e}") })?;
+        let vk_bytes = hex::decode(&vk_clean).map_err(|e| FfiError::InvalidInput {
+            msg: format!("bad verifying key hex: {e}"),
+        })?;
         if vk_bytes.len() != 32 {
             return Err(FfiError::InvalidInput {
                 msg: "verifying key must be 32 bytes".into(),

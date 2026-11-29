@@ -56,7 +56,12 @@ pub fn decode_base32(input: &str) -> Result<Vec<u8>> {
         let val = match ch {
             b'A'..=b'Z' => ch - b'A',
             b'2'..=b'7' => 26 + (ch - b'2'),
-            _ => return Err(VaultError::InvalidTotp(format!("invalid base32 char '{}'", ch as char))),
+            _ => {
+                return Err(VaultError::InvalidTotp(format!(
+                    "invalid base32 char '{}'",
+                    ch as char
+                )));
+            }
         };
         buffer = (buffer << 5) | u32::from(val);
         bits_left += 5;
@@ -76,7 +81,9 @@ pub fn generate_totp_from_raw(
     algorithm: TotpAlgorithm,
 ) -> Result<TotpCode> {
     if period == 0 || !(6..=8).contains(&digits) {
-        return Err(VaultError::InvalidTotp("period must be >0 and digits 6..=8".into()));
+        return Err(VaultError::InvalidTotp(
+            "period must be >0 and digits 6..=8".into(),
+        ));
     }
     let counter = unix_seconds / period;
     let msg = counter.to_be_bytes();
@@ -132,14 +139,8 @@ mod tests {
 
     #[test]
     fn rfc6238_vector() {
-        let code = generate_totp_from_raw(
-            b"12345678901234567890",
-            59,
-            30,
-            8,
-            TotpAlgorithm::Sha1,
-        )
-        .unwrap();
+        let code = generate_totp_from_raw(b"12345678901234567890", 59, 30, 8, TotpAlgorithm::Sha1)
+            .unwrap();
         assert_eq!(code.code, "94287082");
     }
 

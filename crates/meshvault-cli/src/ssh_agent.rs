@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use anyhow::{Context, Result, bail};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meshvault_crypto::signing::DeviceSigningKey;
 use meshvault_vault::{
     crdt::{LwwField, SecretEntry, SecretItemKind},
@@ -43,7 +43,8 @@ pub fn generate_ed25519_ssh_secret(
     let openssh_pub = format!("ssh-ed25519 {} {}", STANDARD.encode(&blob), title);
     let priv_stored = format!("mvssh-ed25519-seed:{}", hex::encode(key.to_seed()));
 
-    let mut entry = SecretEntry::new_login(Uuid::new_v4(), title, username, String::new(), vec![], ts);
+    let mut entry =
+        SecretEntry::new_login(Uuid::new_v4(), title, username, String::new(), vec![], ts);
     entry.kind = SecretItemKind::SshKey;
     entry.ssh_public_openssh = LwwField::new(Some(openssh_pub), ts);
     entry.ssh_private_pem = LwwField::new(Some(priv_stored), ts);
@@ -184,8 +185,13 @@ async fn read_agent_packet<R: AsyncReadExt + Unpin>(stream: &mut R) -> Result<Op
     Ok(Some(buf))
 }
 
-async fn write_agent_packet<W: AsyncWriteExt + Unpin>(stream: &mut W, payload: &[u8]) -> Result<()> {
-    stream.write_all(&(payload.len() as u32).to_be_bytes()).await?;
+async fn write_agent_packet<W: AsyncWriteExt + Unpin>(
+    stream: &mut W,
+    payload: &[u8],
+) -> Result<()> {
+    stream
+        .write_all(&(payload.len() as u32).to_be_bytes())
+        .await?;
     stream.write_all(payload).await?;
     Ok(())
 }
@@ -250,6 +256,11 @@ mod tests {
         assert_eq!(algo, b"ssh-ed25519");
 
         let dk = DeviceSigningKey::from_seed(&keys[0].seed);
-        verify_strict(&dk.verifying_key_bytes(), challenge, sig.try_into().unwrap()).unwrap();
+        verify_strict(
+            &dk.verifying_key_bytes(),
+            challenge,
+            sig.try_into().unwrap(),
+        )
+        .unwrap();
     }
 }

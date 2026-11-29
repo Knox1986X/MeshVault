@@ -30,7 +30,12 @@ mod linux_fuse {
     }
 
     impl MeshVaultFuse {
-        pub fn new(vault: Arc<Mutex<VaultSession>>, router: Arc<MeshRouter>, uid: u32, gid: u32) -> Self {
+        pub fn new(
+            vault: Arc<Mutex<VaultSession>>,
+            router: Arc<MeshRouter>,
+            uid: u32,
+            gid: u32,
+        ) -> Self {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -180,9 +185,13 @@ mod linux_fuse {
                     reply.error(Errno::EISDIR);
                     return;
                 };
-                let res = self
-                    .runtime
-                    .block_on(self.router.read_media_range(&guard, uuid, &meta, offset, u64::from(size)));
+                let res = self.runtime.block_on(self.router.read_media_range(
+                    &guard,
+                    uuid,
+                    &meta,
+                    offset,
+                    u64::from(size),
+                ));
                 (meta, res)
             };
             let _ = media_meta;

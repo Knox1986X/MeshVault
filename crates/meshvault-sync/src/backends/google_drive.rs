@@ -10,8 +10,7 @@ use tokio::sync::RwLock;
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     error::{Result, SyncError},
 };
@@ -266,7 +265,10 @@ impl StorageBackend for GoogleDriveBackend {
             .get("location")
             .and_then(|h| h.to_str().ok())
             .ok_or_else(|| {
-                SyncError::Backend(self.cfg.id.clone(), "missing Drive resumable upload Location header".into())
+                SyncError::Backend(
+                    self.cfg.id.clone(),
+                    "missing Drive resumable upload Location header".into(),
+                )
             })?
             .to_string();
 
@@ -405,7 +407,10 @@ impl StorageBackend for GoogleDriveBackend {
                     .bearer_auth(&token)
                     .send()
                     .await;
-                let ok = resp.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
+                let ok = resp
+                    .as_ref()
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false);
                 Ok(BackendHealth {
                     backend_id: self.cfg.id.clone(),
                     provider: ProviderKind::GoogleDrive,

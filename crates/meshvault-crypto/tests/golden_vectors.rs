@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
 use meshvault_crypto::{
-    aead::{open_chunk, padded_chunk_len, seal_chunk_with_nonce, AEAD_TAG_LEN, CHUNK_HEADER_LEN},
-    chunker::{chunk_bytes, chunk_id_keyed, should_skip_compression},
-    keys::{derive_master_kek, Argon2Params, KeyEnvelope, RecoveryKey, VaultRootKey},
-    p2p_handshake::compute_sas_digits,
-    pack::{open_pack, seal_pack_with_nonce, PackEntry, PackEntryKind},
-    signing::{snapshot_signing_message, verify_strict, DeviceSigningKey},
     CryptoError,
+    aead::{AEAD_TAG_LEN, CHUNK_HEADER_LEN, open_chunk, padded_chunk_len, seal_chunk_with_nonce},
+    chunker::{chunk_bytes, chunk_id_keyed, should_skip_compression},
+    keys::{Argon2Params, KeyEnvelope, RecoveryKey, VaultRootKey, derive_master_kek},
+    p2p_handshake::compute_sas_digits,
+    pack::{PackEntry, PackEntryKind, open_pack, seal_pack_with_nonce},
+    signing::{DeviceSigningKey, snapshot_signing_message, verify_strict},
 };
 use serde::Deserialize;
 
@@ -127,14 +127,38 @@ fn golden_vectors_match_byte_for_byte() {
     let vrk = VaultRootKey::from_bytes(root_bytes);
     let subkeys = vrk.derive_subkeys(&vault_id).unwrap();
 
-    assert_eq!(hex::encode(subkeys.k_vault_db), v.hkdf_subkeys.subkeys_hex["k_vault_db"]);
-    assert_eq!(hex::encode(subkeys.k_media_master), v.hkdf_subkeys.subkeys_hex["k_media_master"]);
-    assert_eq!(hex::encode(subkeys.k_dedup), v.hkdf_subkeys.subkeys_hex["k_dedup"]);
-    assert_eq!(hex::encode(subkeys.k_cdc_seed), v.hkdf_subkeys.subkeys_hex["k_cdc_seed"]);
-    assert_eq!(hex::encode(subkeys.k_pack_index), v.hkdf_subkeys.subkeys_hex["k_pack_index"]);
-    assert_eq!(hex::encode(subkeys.k_snapshot), v.hkdf_subkeys.subkeys_hex["k_snapshot"]);
-    assert_eq!(hex::encode(subkeys.k_cloud_escrow), v.hkdf_subkeys.subkeys_hex["k_cloud_escrow"]);
-    assert_eq!(hex::encode(subkeys.k_p2p_psk), v.hkdf_subkeys.subkeys_hex["k_p2p_psk"]);
+    assert_eq!(
+        hex::encode(subkeys.k_vault_db),
+        v.hkdf_subkeys.subkeys_hex["k_vault_db"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_media_master),
+        v.hkdf_subkeys.subkeys_hex["k_media_master"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_dedup),
+        v.hkdf_subkeys.subkeys_hex["k_dedup"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_cdc_seed),
+        v.hkdf_subkeys.subkeys_hex["k_cdc_seed"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_pack_index),
+        v.hkdf_subkeys.subkeys_hex["k_pack_index"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_snapshot),
+        v.hkdf_subkeys.subkeys_hex["k_snapshot"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_cloud_escrow),
+        v.hkdf_subkeys.subkeys_hex["k_cloud_escrow"]
+    );
+    assert_eq!(
+        hex::encode(subkeys.k_p2p_psk),
+        v.hkdf_subkeys.subkeys_hex["k_p2p_psk"]
+    );
 
     let asset_id: [u8; 16] = decode_arr(&v.hkdf_subkeys.asset_id_hex);
     let file_key = subkeys.derive_file_key(&asset_id).unwrap();
@@ -146,8 +170,12 @@ fn golden_vectors_match_byte_for_byte() {
     assert_eq!(hex::encode(cid), v.chunk_envelope.chunk_id_hex);
 
     let chunk_nonce: [u8; 24] = decode_arr(&v.chunk_envelope.nonce_hex);
-    let sealed_chunk = seal_chunk_with_nonce(&file_key, &vault_id, &cid, pt, &chunk_nonce, 0).unwrap();
-    assert_eq!(padded_chunk_len(pt.len()), v.chunk_envelope.padded_total_len);
+    let sealed_chunk =
+        seal_chunk_with_nonce(&file_key, &vault_id, &cid, pt, &chunk_nonce, 0).unwrap();
+    assert_eq!(
+        padded_chunk_len(pt.len()),
+        v.chunk_envelope.padded_total_len
+    );
     assert_eq!(
         sealed_chunk.len(),
         CHUNK_HEADER_LEN + v.chunk_envelope.padded_total_len + AEAD_TAG_LEN
@@ -234,7 +262,10 @@ fn golden_vectors_match_byte_for_byte() {
         &prev_heads,
         &enc_ops,
     );
-    assert_eq!(hex::encode(&msg), v.snapshot_signature.canonical_message_hex);
+    assert_eq!(
+        hex::encode(&msg),
+        v.snapshot_signature.canonical_message_hex
+    );
     let sig = sk.sign(&msg);
     assert_eq!(hex::encode(sig), v.snapshot_signature.ed25519_signature_hex);
 
@@ -289,10 +320,7 @@ fn fastcdc_and_compression_policy() {
     let chunks_b = chunk_bytes(&data, &k_dedup, 0xCAFE_BABE_DEAD_BEEF);
     assert_eq!(chunks_a, chunks_b);
     assert!(chunks_a.len() >= 2);
-    assert_eq!(
-        chunks_a.iter().map(|c| c.length).sum::<usize>(),
-        data.len()
-    );
+    assert_eq!(chunks_a.iter().map(|c| c.length).sum::<usize>(), data.len());
 
     assert!(should_skip_compression("IMG_2026.HEIC"));
     assert!(should_skip_compression("clip_4k.MP4"));

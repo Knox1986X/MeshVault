@@ -5,21 +5,21 @@ use std::sync::Mutex;
 use meshvault_crypto::{
     aead::{open_record, seal_record},
     keys::{
-        derive_master_kek, random_bytes, Argon2Params, KeyEnvelope, RecoveryKey, VaultRootKey,
-        VaultSubkeys,
+        Argon2Params, KeyEnvelope, RecoveryKey, VaultRootKey, VaultSubkeys, derive_master_kek,
+        random_bytes,
     },
-    signing::{snapshot_signing_message, verify_strict, DeviceSigningKey},
+    signing::{DeviceSigningKey, snapshot_signing_message, verify_strict},
 };
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    audit::{audit_vault, VaultAuditReport},
+    audit::{VaultAuditReport, audit_vault},
     crdt::{CrdtOp, SecretEntry, VaultCrdtState, VaultNode},
     error::{Result, VaultError},
     hlc::{HlcClock, HlcTimestamp},
-    totp::{generate_totp, TotpCode},
+    totp::{TotpCode, generate_totp},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,9 +93,14 @@ impl VaultSession {
         let recovery_code = recovery_key.to_recovery_code();
 
         let master_kek = derive_master_kek(master_password, &salt, None, argon2_params)?;
-        let env_master = KeyEnvelope::wrap(master_kek.as_bytes(), &vault_id_bytes, "master", &root_key)?;
-        let env_recovery =
-            KeyEnvelope::wrap(recovery_key.as_bytes(), &vault_id_bytes, "recovery", &root_key)?;
+        let env_master =
+            KeyEnvelope::wrap(master_kek.as_bytes(), &vault_id_bytes, "master", &root_key)?;
+        let env_recovery = KeyEnvelope::wrap(
+            recovery_key.as_bytes(),
+            &vault_id_bytes,
+            "recovery",
+            &root_key,
+        )?;
 
         let device_id = Uuid::new_v4();
         let signing_key = DeviceSigningKey::generate()?;
@@ -194,7 +199,8 @@ impl VaultSession {
             .map_err(|_| VaultError::Integrity("bad signing seed len".into()))?;
         let signing_key = DeviceSigningKey::from_seed(&seed_arr);
 
-        let node_id = u64::from_le_bytes(local_device.device_id.as_bytes()[0..8].try_into().unwrap());
+        let node_id =
+            u64::from_le_bytes(local_device.device_id.as_bytes()[0..8].try_into().unwrap());
         let mut session = Self {
             header,
             local_device,
@@ -307,8 +313,8 @@ impl VaultSession {
         }
         self.state.move_log.sort_by_key(|m| m.ts);
 
-        let mut stmt_s = db
-            .prepare("SELECT snapshot_id, device_id, seq_no FROM snapshot_history")?;
+        let mut stmt_s =
+            db.prepare("SELECT snapshot_id, device_id, seq_no FROM snapshot_history")?;
         let rows_s = stmt_s.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -364,8 +370,7 @@ impl VaultSession {
         peer_seqs: &HashMap<Uuid, u64>,
     ) -> Result<Vec<SignedSnapshot>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db
-            .prepare("SELECT json_data FROM snapshot_blobs ORDER BY seq_no ASC")?;
+        let mut stmt = db.prepare("SELECT json_data FROM snapshot_blobs ORDER BY seq_no ASC")?;
         let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
         let mut out = Vec::new();
         for row in rows {
@@ -482,16 +487,16 @@ impl VaultSession {
     /// Verify Ed25519 signature, check monotonic sequence (anti-rollback), decrypt & merge remote snapshot.
     pub fn apply_remote_snapshot(&mut self, snap: &SignedSnapshot) -> Result<usize> {
         if snap.vault_id != self.header.vault_id {
-            return Err(VaultError::Integrity("snapshot belongs to different vault".into()));
+            return Err(VaultError::Integrity(
+                "snapshot belongs to different vault".into(),
+            ));
         }
         let dev = self
             .header
             .enrolled_devices
             .iter()
             .find(|d| d.device_id == snap.device_id)
-            .ok_or_else(|| {
-                VaultError::Integrity(format!("untrusted device {}", snap.device_id))
-            })?;
+            .ok_or_else(|| VaultError::Integrity(format!("untrusted device {}", snap.device_id)))?;
 
         let vk_bytes: [u8; 32] = hex::decode(&dev.verifying_key_hex)
             .map_err(|_| VaultError::Integrity("bad verifying key hex".into()))?
@@ -580,7 +585,8 @@ impl VaultSession {
             )?;
         }
 
-        self.highest_seq_by_device.insert(snap.device_id, snap.seq_no);
+        self.highest_seq_by_device
+            .insert(snap.device_id, snap.seq_no);
         self.known_heads.retain(|h| !prev_heads.contains(h));
         if !self.known_heads.contains(&expected_hash) {
             self.known_heads.push(expected_hash);
@@ -657,7 +663,10 @@ impl VaultSession {
     }
 
     /// Assign a fresh local device UUID + Ed25519 keypair (used when provisioning a secondary device).
-    pub fn assign_new_local_device(&mut self, device_name: impl Into<String>) -> Result<EnrolledDevice> {
+    pub fn assign_new_local_device(
+        &mut self,
+        device_name: impl Into<String>,
+    ) -> Result<EnrolledDevice> {
         let device_id = Uuid::new_v4();
         let signing_key = DeviceSigningKey::generate()?;
         let name = device_name.into();
@@ -713,14 +722,20 @@ mod tests {
             ts,
         );
         v1.upsert_secret(login).unwrap();
-        let snap = v1.seal_pending_snapshot().unwrap().expect("snapshot created");
+        let snap = v1
+            .seal_pending_snapshot()
+            .unwrap()
+            .expect("snapshot created");
         assert_eq!(snap.seq_no, 1);
 
         // Reopen with password AND with recovery code
         drop(v1);
         let reopened = VaultSession::open_with_password(&db1, b"ultra-strong-cachyos-pw").unwrap();
         assert_eq!(reopened.state.active_secrets().len(), 1);
-        assert_eq!(reopened.state.active_secrets()[0].title.value, "Proton Mail");
+        assert_eq!(
+            reopened.state.active_secrets()[0].title.value,
+            "Proton Mail"
+        );
 
         let by_recovery = VaultSession::open_with_recovery_code(&db1, &recovery_code).unwrap();
         assert_eq!(by_recovery.state.active_secrets().len(), 1);

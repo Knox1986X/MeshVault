@@ -1,6 +1,6 @@
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
+    aead::{Aead, KeyInit, Payload},
 };
 use zeroize::Zeroizing;
 
@@ -110,7 +110,9 @@ pub fn open_chunk(
     envelope: &[u8],
 ) -> Result<(u8, Zeroizing<Vec<u8>>)> {
     if envelope.len() < CHUNK_HEADER_LEN + AEAD_TAG_LEN {
-        return Err(CryptoError::MalformedEnvelope("MVCH envelope truncated".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "MVCH envelope truncated".into(),
+        ));
     }
     if &envelope[0..4] != CHUNK_MAGIC || envelope[4] != CHUNK_VERSION {
         return Err(CryptoError::MalformedEnvelope(
@@ -128,13 +130,7 @@ pub fn open_chunk(
     let nonce = &envelope[16..40];
     let ciphertext = &envelope[40..];
 
-    let aad = build_chunk_aad(
-        vault_id,
-        chunk_id,
-        flags,
-        plain_len as u32,
-        pad_len as u32,
-    );
+    let aad = build_chunk_aad(vault_id, chunk_id, flags, plain_len as u32, pad_len as u32);
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| CryptoError::AuthFailed)?;
     let mut decrypted = Zeroizing::new(
         cipher
@@ -183,7 +179,9 @@ pub fn seal_record(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u
 
 pub fn open_record(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if sealed.len() < 24 + AEAD_TAG_LEN {
-        return Err(CryptoError::MalformedEnvelope("sealed record truncated".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "sealed record truncated".into(),
+        ));
     }
     let (nonce, ct) = sealed.split_at(24);
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| CryptoError::AuthFailed)?;

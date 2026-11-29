@@ -7,16 +7,16 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Context, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use anyhow::{Context, Result, bail};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Parser, Subcommand};
 use meshvault_crypto::{
-    keys::{generate_secure_password, random_bytes, Argon2Params},
+    keys::{Argon2Params, generate_secure_password, random_bytes},
     p2p_handshake::compute_sas_digits,
 };
 use meshvault_sync::{
-    start_p2p_listener, sync_with_p2p_peer, LocalFsBackend, MeshRouter, ReplicationPolicy,
-    StorageTier,
+    LocalFsBackend, MeshRouter, ReplicationPolicy, StorageTier, start_p2p_listener,
+    sync_with_p2p_peer,
 };
 use meshvault_vault::{
     crdt::{LwwField, MediaKind, SecretEntry, UriMatchMode, UriRule, VaultNode},
@@ -30,12 +30,20 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
-#[command(name = "meshvault", version, about = "Zero-knowledge Password, Gallery, P2P & Multi-Cloud Mesh Vault")]
+#[command(
+    name = "meshvault",
+    version,
+    about = "Zero-knowledge Password, Gallery, P2P & Multi-Cloud Mesh Vault"
+)]
 struct Cli {
     #[arg(long, env = "MESHVAULT_DB", default_value = "./meshvault.db")]
     db: PathBuf,
 
-    #[arg(long, env = "MESHVAULT_LOCAL_MIRROR", default_value = "./meshvault_mirror")]
+    #[arg(
+        long,
+        env = "MESHVAULT_LOCAL_MIRROR",
+        default_value = "./meshvault_mirror"
+    )]
     mirror: PathBuf,
 
     #[command(subcommand)]
@@ -393,12 +401,8 @@ async fn main() -> Result<()> {
             device_name,
         } => {
             let pw = Zeroizing::new(password.into_bytes());
-            let (vault, recovery) = VaultSession::create(
-                &cli.db,
-                &pw,
-                device_name,
-                Argon2Params::desktop_default(),
-            )?;
+            let (vault, recovery) =
+                VaultSession::create(&cli.db, &pw, device_name, Argon2Params::desktop_default())?;
             println!("Initialized MeshVault {}", vault.header.vault_id);
             println!("Database: {}", cli.db.display());
             println!("SAVE THIS 256-BIT RECOVERY CODE OFFLINE:");
@@ -439,7 +443,10 @@ async fn main() -> Result<()> {
                 report.insecure_uri_count
             );
             for f in report.findings {
-                println!("  - [{:?}] {} ({}): {}", f.severity, f.title, f.code, f.message);
+                println!(
+                    "  - [{:?}] {} ({}): {}",
+                    f.severity, f.title, f.code, f.message
+                );
             }
         }
         TopCmd::Import { password, file } => {
@@ -504,7 +511,10 @@ async fn main() -> Result<()> {
                         StorageTier::Hot
                     };
                     let ok = router.verify_media_quorum(media, tier).await;
-                    println!("{} ({} B) -> remote quorum backed up: {}", node.name.value, media.total_plain_bytes, ok);
+                    println!(
+                        "{} ({} B) -> remote quorum backed up: {}",
+                        node.name.value, media.total_plain_bytes, ok
+                    );
                 }
             }
         }
@@ -600,7 +610,10 @@ async fn main() -> Result<()> {
                     advertise_ip,
                     listener.port
                 );
-                println!("MeshVault Encrypted P2P LAN Listener on 0.0.0.0:{}", listener.port);
+                println!(
+                    "MeshVault Encrypted P2P LAN Listener on 0.0.0.0:{}",
+                    listener.port
+                );
                 println!("Pairing URI for Android:\n  {pair_uri}");
                 println!("Press Ctrl+C to stop listener.");
                 tokio::signal::ctrl_c().await?;
@@ -636,7 +649,10 @@ async fn main() -> Result<()> {
                     .vault_id
                     .eq_ignore_ascii_case(&vault.header.vault_id.to_string())
                 {
-                    println!("Warning: remote URI reported vault {}, local is {}", parsed.vault_id, vault.header.vault_id);
+                    println!(
+                        "Warning: remote URI reported vault {}, local is {}",
+                        parsed.vault_id, vault.header.vault_id
+                    );
                 }
                 vault.enroll_device(EnrolledDevice {
                     device_id: parsed.device_id,
@@ -674,8 +690,7 @@ async fn main() -> Result<()> {
                 let vault = VaultSession::open_with_password(&cli.db, &pw)?;
                 let router = Arc::new(tokio::sync::RwLock::new(build_default_router(&cli.mirror)?));
                 let sess = Arc::new(tokio::sync::Mutex::new(Some(vault)));
-                let rep =
-                    sync_with_p2p_peer(&host, port, &verifying_key, sess, router).await?;
+                let rep = sync_with_p2p_peer(&host, port, &verifying_key, sess, router).await?;
                 println!(
                     "P2P Sync done: sent_snaps={}, applied_snaps={}, chunks={}",
                     rep.sent_snapshots, rep.applied_remote_snapshots, rep.transferred_chunks
@@ -746,11 +761,7 @@ async fn main() -> Result<()> {
                 let pw = Zeroizing::new(password.into_bytes());
                 let vault = VaultSession::open_with_password(&cli.db, &pw)?;
                 let uuid = Uuid::parse_str(&entry_id)?;
-                let entry = vault
-                    .state
-                    .secrets
-                    .get(&uuid)
-                    .context("entry not found")?;
+                let entry = vault.state.secrets.get(&uuid).context("entry not found")?;
                 copy_wayland_with_autoclear(&entry.password.value, clear_after_secs)?;
             }
         },

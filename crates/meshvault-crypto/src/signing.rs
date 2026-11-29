@@ -34,9 +34,13 @@ impl DeviceSigningKey {
 }
 
 /// Verify Ed25519 signature strictly (rejects malleable / non-canonical signatures).
-pub fn verify_strict(verifying_key_bytes: &[u8; 32], message: &[u8], sig_bytes: &[u8; 64]) -> Result<()> {
-    let vk = VerifyingKey::from_bytes(verifying_key_bytes)
-        .map_err(|_| CryptoError::SignatureInvalid)?;
+pub fn verify_strict(
+    verifying_key_bytes: &[u8; 32],
+    message: &[u8],
+    sig_bytes: &[u8; 64],
+) -> Result<()> {
+    let vk =
+        VerifyingKey::from_bytes(verifying_key_bytes).map_err(|_| CryptoError::SignatureInvalid)?;
     let sig = Signature::from_bytes(sig_bytes);
     vk.verify_strict(message, &sig)
         .map_err(|_| CryptoError::SignatureInvalid)

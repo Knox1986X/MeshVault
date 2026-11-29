@@ -10,7 +10,7 @@ use meshvault_vault::store::{SignedSnapshot, VaultSession};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, oneshot};
 use uuid::Uuid;
 
 use crate::{
@@ -168,7 +168,7 @@ pub async fn sync_with_p2p_peer(
             return Err(SyncError::Backend(
                 "p2p".into(),
                 "unexpected protocol message from responder".into(),
-            ))
+            ));
         }
     };
 
@@ -233,7 +233,7 @@ pub async fn sync_with_p2p_peer(
                 return Err(SyncError::Backend(
                     "p2p".into(),
                     "unexpected control msg during chunk download".into(),
-                ))
+                ));
             }
         }
     }
@@ -306,7 +306,7 @@ async fn handle_incoming_peer(
             return Err(SyncError::Backend(
                 "p2p".into(),
                 "expected StateVector".into(),
-            ))
+            ));
         }
     };
 
@@ -336,7 +336,7 @@ async fn handle_incoming_peer(
             return Err(SyncError::Backend(
                 "p2p".into(),
                 "expected SnapshotsBatch".into(),
-            ))
+            ));
         }
     };
 
@@ -356,7 +356,10 @@ async fn handle_incoming_peer(
     let peer_needs = match read_ctrl(&mut stream, &mut keys).await? {
         P2pControlMsg::NeedChunks { keys } => keys,
         _ => {
-            return Err(SyncError::Backend("p2p".into(), "expected NeedChunks".into()))
+            return Err(SyncError::Backend(
+                "p2p".into(),
+                "expected NeedChunks".into(),
+            ));
         }
     };
 
@@ -388,7 +391,7 @@ async fn handle_incoming_peer(
                 return Err(SyncError::Backend(
                     "p2p".into(),
                     "unexpected control msg from initiator".into(),
-                ))
+                ));
             }
         }
     }
@@ -485,9 +488,13 @@ enum FrameItem {
 }
 
 async fn write_plain_json<T: Serialize>(stream: &mut TcpStream, msg: &T) -> Result<()> {
-    let data = serde_json::to_vec(msg).map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
+    let data =
+        serde_json::to_vec(msg).map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     if data.len() > MAX_HANDSHAKE_FRAME {
-        return Err(SyncError::Backend("p2p".into(), "handshake frame too large".into()));
+        return Err(SyncError::Backend(
+            "p2p".into(),
+            "handshake frame too large".into(),
+        ));
     }
     stream
         .write_all(&(data.len() as u32).to_le_bytes())
@@ -508,7 +515,10 @@ async fn read_plain_json<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -
         .map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     let len = u32::from_le_bytes(len_buf) as usize;
     if len == 0 || len > MAX_HANDSHAKE_FRAME {
-        return Err(SyncError::Backend("p2p".into(), "bad handshake frame len".into()));
+        return Err(SyncError::Backend(
+            "p2p".into(),
+            "bad handshake frame len".into(),
+        ));
     }
     let mut buf = vec![0u8; len];
     stream
@@ -523,7 +533,8 @@ async fn write_ctrl(
     keys: &mut P2pSessionKeys,
     msg: &P2pControlMsg,
 ) -> Result<()> {
-    let json = serde_json::to_vec(msg).map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
+    let json =
+        serde_json::to_vec(msg).map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     let mut plain = Vec::with_capacity(1 + json.len());
     plain.push(0x01);
     plain.extend_from_slice(&json);
@@ -548,7 +559,10 @@ async fn write_chunk(
 async fn read_ctrl(stream: &mut TcpStream, keys: &mut P2pSessionKeys) -> Result<P2pControlMsg> {
     match read_frame_item(stream, keys).await? {
         FrameItem::Control(c) => Ok(c),
-        FrameItem::Chunk(_, _) => Err(SyncError::Backend("p2p".into(), "expected control frame".into())),
+        FrameItem::Chunk(_, _) => Err(SyncError::Backend(
+            "p2p".into(),
+            "expected control frame".into(),
+        )),
     }
 }
 
@@ -562,7 +576,10 @@ async fn write_encrypted_frame(
         .map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     let total = 24 + ct.len();
     if total > MAX_DATA_FRAME {
-        return Err(SyncError::Backend("p2p".into(), "encrypted frame too large".into()));
+        return Err(SyncError::Backend(
+            "p2p".into(),
+            "encrypted frame too large".into(),
+        ));
     }
     stream
         .write_all(&(total as u32).to_le_bytes())
@@ -587,7 +604,10 @@ async fn read_frame_item(stream: &mut TcpStream, keys: &mut P2pSessionKeys) -> R
         .map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?;
     let total = u32::from_le_bytes(len_buf) as usize;
     if !(24..=MAX_DATA_FRAME).contains(&total) {
-        return Err(SyncError::Backend("p2p".into(), "invalid encrypted frame len".into()));
+        return Err(SyncError::Backend(
+            "p2p".into(),
+            "invalid encrypted frame len".into(),
+        ));
     }
     let mut nonce = [0u8; 24];
     stream
@@ -614,11 +634,17 @@ async fn read_frame_item(stream: &mut TcpStream, keys: &mut P2pSessionKeys) -> R
         }
         0x02 => {
             if plain.len() < 3 {
-                return Err(SyncError::Backend("p2p".into(), "truncated chunk frame".into()));
+                return Err(SyncError::Backend(
+                    "p2p".into(),
+                    "truncated chunk frame".into(),
+                ));
             }
             let klen = u16::from_le_bytes([plain[1], plain[2]]) as usize;
             if plain.len() < 3 + klen {
-                return Err(SyncError::Backend("p2p".into(), "truncated chunk key".into()));
+                return Err(SyncError::Backend(
+                    "p2p".into(),
+                    "truncated chunk key".into(),
+                ));
             }
             let key = std::str::from_utf8(&plain[3..3 + klen])
                 .map_err(|e| SyncError::Backend("p2p".into(), e.to_string()))?
@@ -626,7 +652,10 @@ async fn read_frame_item(stream: &mut TcpStream, keys: &mut P2pSessionKeys) -> R
             let data = Bytes::copy_from_slice(&plain[3 + klen..]);
             Ok(FrameItem::Chunk(key, data))
         }
-        tag => Err(SyncError::Backend("p2p".into(), format!("unknown frame tag {tag}"))),
+        tag => Err(SyncError::Backend(
+            "p2p".into(),
+            format!("unknown frame tag {tag}"),
+        )),
     }
 }
 
@@ -635,7 +664,9 @@ mod tests {
     use super::*;
     use crate::backends::LocalFsBackend;
     use meshvault_crypto::keys::Argon2Params;
-    use meshvault_vault::crdt::{LwwField, MediaKind, SecretEntry, UriMatchMode, UriRule, VaultNode};
+    use meshvault_vault::crdt::{
+        LwwField, MediaKind, SecretEntry, UriMatchMode, UriRule, VaultNode,
+    };
     use tempfile::tempdir;
 
     #[tokio::test]
@@ -652,7 +683,8 @@ mod tests {
         cachy.checkpoint_wal().unwrap();
         let android_db = dir.path().join("android.db");
         std::fs::copy(dir.path().join("cachy.db"), &android_db).unwrap();
-        let mut android = VaultSession::open_with_password(&android_db, b"shared-master-pw").unwrap();
+        let mut android =
+            VaultSession::open_with_password(&android_db, b"shared-master-pw").unwrap();
         let android_enrolled = android.assign_new_local_device("Pixel-9").unwrap();
         let cachy_vk_hex = cachy.header.enrolled_devices[0].verifying_key_hex.clone();
 
@@ -682,7 +714,14 @@ mod tests {
         let asset_id = Uuid::new_v4();
         let raw_photo = vec![0xABu8; 64_000];
         let meta = cachy_router
-            .ingest_media(&cachy, asset_id, "image/jpeg", &raw_photo, None, StorageTier::Cold)
+            .ingest_media(
+                &cachy,
+                asset_id,
+                "image/jpeg",
+                &raw_photo,
+                None,
+                StorageTier::Cold,
+            )
             .await
             .unwrap();
         let ts2 = cachy.next_timestamp();
@@ -740,7 +779,13 @@ mod tests {
             LocalFsBackend::new("verify", dir.path().join("android_blobs")).unwrap(),
         ));
         let decrypted = verify_router
-            .read_media_range(&android_after, node.id, media_meta, 0, raw_photo.len() as u64)
+            .read_media_range(
+                &android_after,
+                node.id,
+                media_meta,
+                0,
+                raw_photo.len() as u64,
+            )
             .await
             .unwrap();
         assert_eq!(decrypted, raw_photo);

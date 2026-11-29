@@ -7,8 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::{
     backend::{
-        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject,
-        StorageBackend,
+        BackendCapabilities, BackendHealth, BlobReceipt, ProviderKind, RemoteObject, StorageBackend,
     },
     error::{Result, SyncError},
 };
@@ -47,7 +46,12 @@ impl LocalFsBackend {
         Ok(clean)
     }
 
-    fn collect_prefix(base: &Path, dir: &Path, prefix: &str, out: &mut Vec<RemoteObject>) -> std::io::Result<()> {
+    fn collect_prefix(
+        base: &Path,
+        dir: &Path,
+        prefix: &str,
+        out: &mut Vec<RemoteObject>,
+    ) -> std::io::Result<()> {
         if !dir.exists() {
             return Ok(());
         }

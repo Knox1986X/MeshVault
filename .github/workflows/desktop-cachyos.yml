@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
   desktop-ui-and-tauri:
@@ -33,30 +32,4 @@ jobs:
           npm test
           npm run build
       - name: Check Tauri Rust backend
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo check -p meshvault-desktop 2>&1 | tee /tmp/ci.log
-      - name: Publish failure diagnostics
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          log = open("/tmp/ci.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci.log") else "No log"
-          payload = json.dumps({
-              "name": "ci-diag-desktop",
-              "head_sha": os.environ["GITHUB_SHA"],
-              "status": "completed",
-              "conclusion": "neutral",
-              "output": {"title": "Desktop CI Log", "summary": "Captured failure tail", "text": log},
-          }).encode()
-          req = urllib.request.Request(
-              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
-              data=payload,
-              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
-              method="POST",
-          )
-          urllib.request.urlopen(req).read()
-          PY
+        run: cargo check -p meshvault-desktop

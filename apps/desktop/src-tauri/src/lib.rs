@@ -4,14 +4,14 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use meshvault_crypto::{
-    keys::{generate_secure_password, Argon2Params},
+    keys::{Argon2Params, generate_secure_password},
     p2p_handshake::compute_sas_digits,
 };
 use meshvault_sync::{
-    start_p2p_listener, sync_with_p2p_peer, BackendHealth, DropboxBackend, DropboxConfig,
-    GoogleDriveBackend, GoogleDriveConfig, LocalFsBackend, MeshRouter, P2pListenerHandle,
-    P2pSyncReport, ReplicationPolicy, S3Backend, S3Config, StorageTier, SyncReport, TeraBoxBackend,
-    TeraBoxConfig, TeraBoxMode, WebDavBackend, WebDavConfig,
+    BackendHealth, DropboxBackend, DropboxConfig, GoogleDriveBackend, GoogleDriveConfig,
+    LocalFsBackend, MeshRouter, P2pListenerHandle, P2pSyncReport, ReplicationPolicy, S3Backend,
+    S3Config, StorageTier, SyncReport, TeraBoxBackend, TeraBoxConfig, TeraBoxMode, WebDavBackend,
+    WebDavConfig, start_p2p_listener, sync_with_p2p_peer,
 };
 use meshvault_vault::{
     audit::VaultAuditReport,
@@ -21,8 +21,8 @@ use meshvault_vault::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
-    http::{header::*, Response, StatusCode},
     Manager, State,
+    http::{Response, StatusCode, header::*},
 };
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
 use uuid::Uuid;
@@ -158,13 +158,9 @@ async fn create_vault(
     std::fs::create_dir_all(&state.data_dir).map_err(|e| e.to_string())?;
     let db_path = state.data_dir.join("meshvault.db");
     let pw = Zeroizing::new(master_password.into_bytes());
-    let (sess, recovery) = VaultSession::create(
-        db_path,
-        &pw,
-        device_name,
-        Argon2Params::desktop_default(),
-    )
-    .map_err(|e| e.to_string())?;
+    let (sess, recovery) =
+        VaultSession::create(db_path, &pw, device_name, Argon2Params::desktop_default())
+            .map_err(|e| e.to_string())?;
     *state.session.lock().await = Some(sess);
     Ok(recovery)
 }
@@ -194,12 +190,7 @@ async fn lock_vault(state: State<'_, AppState>) -> Result<(), String> {
 async fn vault_status(state: State<'_, AppState>) -> Result<VaultStatusDto, String> {
     let guard = state.session.lock().await;
     let backends = state.router.read().await.backend_ids();
-    let p2p_port = state
-        .p2p_listener
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|h| h.port);
+    let p2p_port = state.p2p_listener.lock().unwrap().as_ref().map(|h| h.port);
     match guard.as_ref() {
         Some(sess) => Ok(VaultStatusDto {
             unlocked: true,
@@ -322,7 +313,9 @@ async fn copy_secret_wayland(
         .map_err(|e| format!("Failed to invoke wl-copy: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         use std::io::Write;
-        stdin.write_all(secret.as_bytes()).map_err(|e| e.to_string())?;
+        stdin
+            .write_all(secret.as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     child.wait().map_err(|e| e.to_string())?;
 
@@ -608,12 +601,7 @@ async fn p2p_pairing_info(
 ) -> Result<P2pPairingInfoDto, String> {
     let guard = state.session.lock().await;
     let sess = guard.as_ref().ok_or("Vault is locked")?;
-    let port = state
-        .p2p_listener
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|h| h.port);
+    let port = state.p2p_listener.lock().unwrap().as_ref().map(|h| h.port);
     let ip = advertise_ip.unwrap_or_else(|| "127.0.0.1".into());
     let vk_hex = hex::encode(sess.signing_key().verifying_key_bytes());
     let vault_id = sess.header.vault_id.to_string();
@@ -814,12 +802,19 @@ pub fn run() {
 
                 let (start, end, status) = match range_hdr {
                     Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
-                    None => (0, total.saturating_sub(1).min(2 * 1024 * 1024), StatusCode::OK),
+                    None => (
+                        0,
+                        total.saturating_sub(1).min(2 * 1024 * 1024),
+                        StatusCode::OK,
+                    ),
                 };
                 let len = if total == 0 { 0 } else { end - start + 1 };
 
                 let rtr = rtr_arc.read().await;
-                match rtr.read_media_range(sess, asset_id, &media, start, len).await {
+                match rtr
+                    .read_media_range(sess, asset_id, &media, start, len)
+                    .await
+                {
                     Ok(bytes) => {
                         let mut builder = Response::builder()
                             .status(status)
@@ -827,10 +822,8 @@ pub fn run() {
                             .header(ACCEPT_RANGES, "bytes")
                             .header(CONTENT_LENGTH, bytes.len().to_string());
                         if status == StatusCode::PARTIAL_CONTENT {
-                            builder = builder.header(
-                                CONTENT_RANGE,
-                                format!("bytes {start}-{end}/{total}"),
-                            );
+                            builder = builder
+                                .header(CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
                         }
                         responder.respond(builder.body(bytes).unwrap());
                     }
