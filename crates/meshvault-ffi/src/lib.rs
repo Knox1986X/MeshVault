@@ -70,10 +70,19 @@ pub struct FfiTotpResult {
 pub struct FfiMediaItem {
     pub id: String,
     pub name: String,
+    pub kind: String,
+    pub parent_id: Option<String>,
+    pub folder_path: String,
     pub mime_type: String,
     pub total_bytes: u64,
     pub micro_thumb_b64: Option<String>,
+    pub cover_thumb_b64: Option<String>,
+    pub cover_asset_id: Option<String>,
+    pub child_count: u32,
+    pub media_count: u32,
+    pub subfolder_count: u32,
     pub chunk_count: u32,
+    pub created_at_ms: i64,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -352,9 +361,21 @@ impl MeshVaultHandle {
                 })
                 .unwrap_or_default();
 
-            let mut entry = SecretEntry::new_login(item_id, title, username, password, uris, ts);
-            entry.kind = parse_secret_kind(&kind);
-            entry.notes = LwwField::new(notes, ts);
+            let mut entry = if let Some(existing) = sess.state.secrets.get(&item_id).cloned() {
+                let mut e = existing;
+                e.kind = parse_secret_kind(&kind);
+                e.title = LwwField::new(title, ts);
+                e.username = LwwField::new(username, ts);
+                e.password = LwwField::new(password, ts);
+                e.uris = LwwField::new(uris, ts);
+                e.notes = LwwField::new(notes, ts);
+                e
+            } else {
+                let mut e = SecretEntry::new_login(item_id, title, username, password, uris, ts);
+                e.kind = parse_secret_kind(&kind);
+                e.notes = LwwField::new(notes, ts);
+                e
+            };
             if let Some(sec) = totp_secret.filter(|s| !s.trim().is_empty()) {
                 entry.totp = LwwField::new(
                     Some(TotpConfig {
@@ -377,6 +398,28 @@ impl MeshVaultHandle {
             sess.upsert_secret(entry)
                 .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
             Ok(item_id.to_string())
+        })
+    }
+
+    pub fn delete_secret(&self, secret_id: String) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let uuid = Uuid::parse_str(&secret_id)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            sess.delete_secret(uuid)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })
+        })
+    }
+
+    pub fn generate_ssh_key(&self, title: String, username: String) -> Result<String, FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let (id, _) = sess
+                .generate_and_save_ssh_key(title, username)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            Ok(id.to_string())
         })
     }
 
@@ -426,20 +469,84 @@ impl MeshVaultHandle {
             let guard = self.session.lock().await;
             let sess = guard.as_ref().ok_or(FfiError::Locked)?;
             Ok(sess
-                .state
-                .active_nodes()
+                .list_gallery_nodes()
                 .into_iter()
-                .filter_map(|n| {
-                    n.media.value.as_ref().map(|m| FfiMediaItem {
-                        id: n.id.to_string(),
-                        name: n.name.value.clone(),
-                        mime_type: m.mime_type.clone(),
-                        total_bytes: m.total_plain_bytes,
-                        micro_thumb_b64: m.micro_thumb_b64.clone(),
-                        chunk_count: m.chunks.len() as u32,
-                    })
+                .map(|g| FfiMediaItem {
+                    id: g.id.to_string(),
+                    name: g.name,
+                    kind: format!("{:?}", g.kind),
+                    parent_id: g.parent_id.map(|u| u.to_string()),
+                    folder_path: g.folder_path,
+                    mime_type: g.mime_type,
+                    total_bytes: g.total_bytes,
+                    micro_thumb_b64: g.micro_thumb_b64,
+                    cover_thumb_b64: g.cover_thumb_b64,
+                    cover_asset_id: g.cover_asset_id.map(|u| u.to_string()),
+                    child_count: g.child_count,
+                    media_count: g.media_count,
+                    subfolder_count: g.subfolder_count,
+                    chunk_count: g.chunk_count,
+                    created_at_ms: g.created_at_ms,
                 })
                 .collect())
+        })
+    }
+
+    pub fn ensure_media_folder(
+        &self,
+        parent_id: Option<String>,
+        path_segments: Vec<String>,
+    ) -> Result<Option<String>, FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let base = match parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => Some(
+                    Uuid::parse_str(s)
+                        .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?,
+                ),
+                None => None,
+            };
+            let leaf = sess
+                .ensure_media_folder(base, &path_segments)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            Ok(leaf.map(|u| u.to_string()))
+        })
+    }
+
+    pub fn delete_media_node(&self, node_id: String) -> Result<u32, FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let uuid = Uuid::parse_str(&node_id)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            let count = sess
+                .delete_media_node_recursive(uuid)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            Ok(count as u32)
+        })
+    }
+
+    pub fn move_media_node(
+        &self,
+        node_id: String,
+        new_parent_id: Option<String>,
+        new_name: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let uuid = Uuid::parse_str(&node_id)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+            let parent_uuid = match new_parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => Some(
+                    Uuid::parse_str(s)
+                        .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?,
+                ),
+                None => None,
+            };
+            sess.move_media_node(uuid, parent_uuid, new_name)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })
         })
     }
 
@@ -672,9 +779,27 @@ impl MeshVaultHandle {
         data: Vec<u8>,
         micro_thumb_b64: Option<String>,
     ) -> Result<String, FfiError> {
+        self.ingest_media_into_folder(name, mime_type, data, micro_thumb_b64, None)
+    }
+
+    pub fn ingest_media_into_folder(
+        &self,
+        name: String,
+        mime_type: String,
+        data: Vec<u8>,
+        micro_thumb_b64: Option<String>,
+        parent_id: Option<String>,
+    ) -> Result<String, FfiError> {
         self.runtime.block_on(async {
             let mut sess_guard = self.session.lock().await;
             let sess = sess_guard.as_mut().ok_or(FfiError::Locked)?;
+            let parent_uuid = match parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(s) => Some(
+                    Uuid::parse_str(s)
+                        .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?,
+                ),
+                None => None,
+            };
             let asset_id = Uuid::new_v4();
             let tier = if data.len() > 512 * 1024 {
                 StorageTier::Cold
@@ -694,13 +819,16 @@ impl MeshVaultHandle {
             } else {
                 MediaKind::Document
             };
+            let albums = parent_uuid
+                .and_then(|pid| sess.state.nodes.get(&pid).map(|n| vec![n.name.value.clone()]))
+                .unwrap_or_else(|| vec!["Encrypted Gallery".into()]);
             sess.upsert_node(VaultNode {
                 id: asset_id,
                 kind,
                 name: LwwField::new(name, ts),
-                parent_id: None,
+                parent_id: parent_uuid,
                 parent_ts: ts,
-                albums: LwwField::new(vec!["Camera Roll".into()], ts),
+                albums: LwwField::new(albums, ts),
                 media: LwwField::new(Some(meta), ts),
                 deleted: LwwField::new(false, ts),
             })
@@ -1019,5 +1147,53 @@ mod tests {
             auth_json["response"]["signature"].as_str().unwrap(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn ffi_gallery_folders_cover_thumbs_and_secret_ops() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("gallery_ffi.db");
+        let created = create_mobile_vault(
+            db.to_string_lossy().into_owned(),
+            "GalleryFfi!Pass99".into(),
+            "Pixel-9".into(),
+        )
+        .unwrap();
+        let handle = created.handle;
+        let media_dir = dir.path().join("media");
+        handle
+            .add_local_backend("local".into(), media_dir.to_string_lossy().into_owned())
+            .unwrap();
+
+        let leaf_folder = handle
+            .ensure_media_folder(None, vec!["Vacation".into(), "Italy".into()])
+            .unwrap()
+            .unwrap();
+        let photo_id = handle
+            .ingest_media_into_folder(
+                "rome.jpg".into(),
+                "image/jpeg".into(),
+                b"fake-jpeg-bytes-for-test".to_vec(),
+                Some("data:image/webp;base64,ROME".into()),
+                Some(leaf_folder.clone()),
+            )
+            .unwrap();
+
+        let items = handle.list_media().unwrap();
+        assert_eq!(items.len(), 3);
+        let vacation = items.iter().find(|i| i.name == "Vacation").unwrap();
+        assert_eq!(vacation.kind, "Folder");
+        assert_eq!(vacation.cover_thumb_b64.as_deref(), Some("data:image/webp;base64,ROME"));
+        assert_eq!(vacation.cover_asset_id.as_deref(), Some(photo_id.as_str()));
+        assert_eq!(vacation.media_count, 1);
+
+        let ssh_id = handle.generate_ssh_key("Homelab".into(), "root".into()).unwrap();
+        assert_eq!(handle.list_secrets().unwrap().len(), 1);
+        handle.delete_secret(ssh_id).unwrap();
+        assert!(handle.list_secrets().unwrap().is_empty());
+
+        let deleted = handle.delete_media_node(vacation.id.clone()).unwrap();
+        assert_eq!(deleted, 3);
+        assert!(handle.list_media().unwrap().is_empty());
     }
 }

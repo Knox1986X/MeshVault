@@ -3,8 +3,12 @@ import QRCode from "qrcode";
 import {
   Cloud,
   Copy,
+  Download,
   Edit3,
   Fingerprint,
+  Folder,
+  FolderPlus,
+  FolderUp,
   Globe,
   HardDrive,
   Image as ImageIcon,
@@ -29,6 +33,7 @@ import {
 import type {
   BackendHealth,
   BrowserBridgeStatusDto,
+  GitHubUpdateDto,
   MediaDto,
   P2pPairingInfoDto,
   RegisterBackendReq,
@@ -59,7 +64,9 @@ export function App() {
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<MediaDto | null>(null);
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [seekOffsetMb, setSeekOffsetMb] = useState(0);
+  const [githubUpdate, setGithubUpdate] = useState<GitHubUpdateDto | null>(null);
 
   // Add / Edit Secret modal state
   const [showAddLogin, setShowAddLogin] = useState(false);
@@ -108,6 +115,7 @@ export function App() {
   const [cloudPath, setCloudPath] = useState("/MeshVault");
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -322,26 +330,124 @@ export function App() {
     notify(`Installed ${rep.installed_manifests.length} Browser Native Messaging manifests`);
   };
 
+  const createThumbDataUrl = async (file: File): Promise<string | null> => {
+    if (!file.type.startsWith("image/")) return null;
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 220;
+          const scale = Math.min(maxDim / img.width, maxDim / img.height, 1);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL("image/webp", 0.72));
+        } catch {
+          URL.revokeObjectURL(url);
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      img.src = url;
+    });
+  };
+
+  const fileToBase64 = async (file: File): Promise<string> => {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin);
+  };
+
   const handleMediaFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     for (const file of Array.from(files)) {
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) {
-        bin += String.fromCharCode(bytes[i]);
-      }
+      const b64 = await fileToBase64(file);
+      const thumb = await createThumbDataUrl(file);
       await vaultBridge.ingestMediaBytes(
         file.name,
         file.type || "application/octet-stream",
-        btoa(bin),
-        "Desktop Import"
+        b64,
+        "Desktop Import",
+        currentFolderId,
+        thumb
       );
     }
     e.target.value = "";
     await refreshAll();
     notify(`Encrypted & chunked ${files.length} file(s) via FastCDC`);
+  };
+
+  const handleFolderPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const folderCache = new Map<string, string | null>();
+    let imported = 0;
+    for (const file of Array.from(files)) {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      const parts = rel.split("/").filter(Boolean);
+      const dirSegments = parts.length > 1 ? parts.slice(0, -1) : [];
+      const cacheKey = `${currentFolderId ?? "root"}::${dirSegments.join("/")}`;
+      let targetFolderId = folderCache.get(cacheKey);
+      if (targetFolderId === undefined) {
+        targetFolderId =
+          dirSegments.length > 0
+            ? await vaultBridge.ensureMediaFolder(currentFolderId, dirSegments)
+            : currentFolderId;
+        folderCache.set(cacheKey, targetFolderId);
+      }
+      const b64 = await fileToBase64(file);
+      const thumb = await createThumbDataUrl(file);
+      await vaultBridge.ingestMediaBytes(
+        file.name,
+        file.type || "application/octet-stream",
+        b64,
+        dirSegments[dirSegments.length - 1] || "Folder Import",
+        targetFolderId ?? null,
+        thumb
+      );
+      imported++;
+    }
+    e.target.value = "";
+    await refreshAll();
+    notify(`Encrypted folder tree (${imported} files) inside MeshVault`);
+  };
+
+  const handleNewMediaFolder = async () => {
+    const name = window.prompt("New encrypted folder name:");
+    if (!name?.trim()) return;
+    await vaultBridge.ensureMediaFolder(currentFolderId, [name.trim()]);
+    await refreshAll();
+    notify(`Created encrypted folder '${name.trim()}'`);
+  };
+
+  const handleDeleteMediaNode = async (item: MediaDto, ev: React.MouseEvent) => {
+    ev.stopPropagation();
+    const removed = await vaultBridge.deleteMediaNode(item.id);
+    if (selectedMedia?.id === item.id) setSelectedMedia(null);
+    await refreshAll();
+    notify(`Tombstoned '${item.name}' (${removed} node(s))`);
+  };
+
+  const handleCheckGithubUpdate = async () => {
+    try {
+      const upd = await vaultBridge.checkGithubUpdate();
+      setGithubUpdate(upd);
+      notify(`Latest GitHub Release (${upd.release_tag}): commit ${upd.latest_commit}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Update check failed");
+    }
   };
 
   const handleRegisterBackend = async (e: React.FormEvent) => {
@@ -481,15 +587,33 @@ export function App() {
     });
   }, [secrets, query, secretFilter]);
 
+  const folderBreadcrumbs = useMemo(() => {
+    const byId = new Map(media.map((m) => [m.id, m]));
+    const chain: MediaDto[] = [];
+    const seen = new Set<string>();
+    let curId = currentFolderId;
+    while (curId && !seen.has(curId)) {
+      seen.add(curId);
+      const node = byId.get(curId);
+      if (!node) break;
+      chain.unshift(node);
+      curId = node.parent_id ?? null;
+    }
+    return chain;
+  }, [media, currentFolderId]);
+
   const filteredMedia = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return media;
-    return media.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        m.albums.some((a) => a.toLowerCase().includes(q))
-    );
-  }, [media, query]);
+    if (q) {
+      return media.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          (m.folder_path ?? "").toLowerCase().includes(q) ||
+          m.albums.some((a) => a.toLowerCase().includes(q))
+      );
+    }
+    return media.filter((m) => (m.parent_id ?? null) === currentFolderId);
+  }, [media, query, currentFolderId]);
 
   if (!status?.unlocked) {
     return (
@@ -655,6 +779,23 @@ export function App() {
               ES256 Passkeys + MVCH
             </div>
           </div>
+          <button
+            className="btn"
+            style={{ justifyContent: "center" }}
+            onClick={handleCheckGithubUpdate}
+          >
+            <Download size={14} /> Check GitHub Updates
+          </button>
+          {githubUpdate && (
+            <a
+              href={githubUpdate.appimage_url || githubUpdate.release_url}
+              target="_blank"
+              rel="noreferrer"
+              style={{ fontSize: 11, color: "var(--cyan)", textAlign: "center" }}
+            >
+              {githubUpdate.release_tag} ({githubUpdate.latest_commit || "latest"}) ↗
+            </a>
+          )}
           <button
             className="btn"
             style={{ justifyContent: "center" }}
@@ -1096,11 +1237,25 @@ export function App() {
 
           {tab === "gallery" && (
             <>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-                <div style={{ fontSize: 13, color: "var(--muted)" }}>
-                  Zero-knowledge FastCDC + XChaCha20-Poly1305 encrypted media chunks
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    className={`btn ${currentFolderId === null ? "primary" : ""}`}
+                    onClick={() => setCurrentFolderId(null)}
+                  >
+                    <Folder size={14} /> Gallery Root
+                  </button>
+                  {folderBreadcrumbs.map((crumb) => (
+                    <button
+                      key={crumb.id}
+                      className={`btn ${currentFolderId === crumb.id ? "primary" : ""}`}
+                      onClick={() => setCurrentFolderId(crumb.id)}
+                    >
+                      / {crumb.name}
+                    </button>
+                  ))}
                 </div>
-                <div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <input
                     ref={mediaInputRef}
                     type="file"
@@ -1109,32 +1264,51 @@ export function App() {
                     style={{ display: "none" }}
                     onChange={handleMediaFilePicked}
                   />
+                  <input
+                    ref={(el) => {
+                      folderInputRef.current = el;
+                      if (el) el.setAttribute("webkitdirectory", "");
+                    }}
+                    type="file"
+                    multiple
+                    style={{ display: "none" }}
+                    onChange={handleFolderPicked}
+                  />
+                  <button className="btn" onClick={handleNewMediaFolder}>
+                    <FolderPlus size={14} /> New Folder
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => folderInputRef.current?.click()}
+                  >
+                    <FolderUp size={14} /> Encrypt Folder Tree
+                  </button>
                   <button
                     className="btn primary"
                     onClick={() => mediaInputRef.current?.click()}
                   >
-                    <Upload size={14} /> Encrypt & Import Media
+                    <Upload size={14} /> Encrypt Files
                   </button>
                 </div>
               </div>
 
               <div className="stat-strip">
                 <div className="stat-box">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Encrypted Assets</div>
-                  <div className="stat-val">{media.length}</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Encrypted Files</div>
+                  <div className="stat-val">
+                    {media.filter((m) => m.kind !== "Folder").length}
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Encrypted Folders</div>
+                  <div className="stat-val">
+                    {media.filter((m) => m.kind === "Folder").length}
+                  </div>
                 </div>
                 <div className="stat-box">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>FastCDC Chunks</div>
                   <div className="stat-val">
                     {media.reduce((acc, m) => acc + m.chunk_count, 0)}
-                  </div>
-                </div>
-                <div className="stat-box">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>Dedup Saved</div>
-                  <div className="stat-val" style={{ color: "var(--accent)" }}>
-                    {formatBytes(
-                      media.reduce((acc, m) => acc + (m.dedup_saved_bytes ?? 0), 0)
-                    )}
                   </div>
                 </div>
                 <div className="stat-box">
@@ -1146,49 +1320,113 @@ export function App() {
               </div>
 
               <div className="media-grid">
-                {filteredMedia.map((m) => (
-                  <div
-                    key={m.id}
-                    className="media-card"
-                    onClick={() => {
-                      setSelectedMedia(m);
-                      setSeekOffsetMb(0);
-                    }}
-                  >
-                    {m.micro_thumb_b64 ? (
-                      <img src={m.micro_thumb_b64} alt={m.name} className="media-thumb" />
-                    ) : isTauriRuntime() && m.mime_type.startsWith("image/") ? (
-                      <img src={m.stream_url} alt={m.name} className="media-thumb" />
-                    ) : (
-                      <div className="media-thumb" />
-                    )}
-                    <div style={{ padding: 12 }}>
-                      <div
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 13,
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
-                        {m.name}
+                {filteredMedia.map((m) =>
+                  m.kind === "Folder" ? (
+                    <div
+                      key={m.id}
+                      className="folder-card"
+                      onClick={() => setCurrentFolderId(m.id)}
+                    >
+                      <div className="folder-tab" />
+                      <div className="folder-cover-wrap">
+                        {m.cover_thumb_b64 ? (
+                          <img src={m.cover_thumb_b64} alt={m.name} className="media-thumb" />
+                        ) : isTauriRuntime() && m.cover_stream_url ? (
+                          <img src={m.cover_stream_url} alt={m.name} className="media-thumb" />
+                        ) : (
+                          <div
+                            className="media-thumb"
+                            style={{ display: "grid", placeItems: "center" }}
+                          >
+                            <Folder size={44} color="var(--cyan)" />
+                          </div>
+                        )}
+                        <div className="folder-badge-overlay">
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 600 }}>
+                            <Folder size={13} color="var(--cyan)" /> FOLDER
+                          </span>
+                          <span>
+                            {m.media_count ?? 0} files
+                            {(m.subfolder_count ?? 0) > 0 ? ` • ${m.subfolder_count} dirs` : ""}
+                          </span>
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: 12,
-                          color: "var(--muted)",
-                          marginTop: 6,
-                        }}
-                      >
-                        <span>{formatBytes(m.total_bytes)}</span>
-                        <span className="badge">{m.tier ?? "Cold"}</span>
+                      <div style={{ padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 13,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {m.name}
+                        </div>
+                        <button
+                          className="btn danger"
+                          style={{ padding: "4px 7px" }}
+                          onClick={(ev) => handleDeleteMediaNode(m, ev)}
+                          title="Delete folder & nested media"
+                        >
+                          <Trash2 size={12} />
+                        </button>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ) : (
+                    <div
+                      key={m.id}
+                      className="media-card"
+                      onClick={() => {
+                        setSelectedMedia(m);
+                        setSeekOffsetMb(0);
+                      }}
+                    >
+                      {m.micro_thumb_b64 ? (
+                        <img src={m.micro_thumb_b64} alt={m.name} className="media-thumb" />
+                      ) : isTauriRuntime() && m.mime_type.startsWith("image/") ? (
+                        <img src={m.stream_url} alt={m.name} className="media-thumb" />
+                      ) : (
+                        <div className="media-thumb" />
+                      )}
+                      <div style={{ padding: 12 }}>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 13,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {m.name}
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 12,
+                            color: "var(--muted)",
+                            marginTop: 6,
+                          }}
+                        >
+                          <span>{formatBytes(m.total_bytes)}</span>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <span className="badge">{m.tier ?? "Cold"}</span>
+                            <button
+                              className="btn danger"
+                              style={{ padding: "3px 6px" }}
+                              onClick={(ev) => handleDeleteMediaNode(m, ev)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                )}
               </div>
             </>
           )}

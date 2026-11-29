@@ -47,14 +47,33 @@ export interface MediaDto {
   id: string;
   name: string;
   kind: "Photo" | "Video" | "Document" | "Folder" | string;
+  parent_id?: string | null;
+  folder_path?: string;
   mime_type: string;
   total_bytes: number;
   chunk_count: number;
   micro_thumb_b64: string | null;
+  cover_thumb_b64?: string | null;
+  cover_asset_id?: string | null;
+  cover_stream_url?: string | null;
+  child_count?: number;
+  media_count?: number;
+  subfolder_count?: number;
   albums: string[];
   stream_url: string;
+  created_at_ms?: number;
   tier?: "Hot" | "Cold";
   dedup_saved_bytes?: number;
+}
+
+export interface GitHubUpdateDto {
+  current_version: string;
+  release_tag: string;
+  latest_commit: string;
+  release_url: string;
+  appimage_url: string | null;
+  appimage_size: number | null;
+  updated_at: string | null;
 }
 
 export interface AuditFinding {

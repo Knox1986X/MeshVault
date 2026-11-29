@@ -2,6 +2,7 @@ pub mod audit;
 pub mod browser_bridge;
 pub mod crdt;
 pub mod error;
+pub mod gallery;
 pub mod hlc;
 pub mod passkey;
 pub mod store;
@@ -15,6 +16,7 @@ pub use crdt::{
     UriMatchMode, UriRule, VaultCrdtState, VaultNode,
 };
 pub use error::{Result, VaultError};
+pub use gallery::GalleryNodeSummary;
 pub use hlc::{HlcClock, HlcTimestamp};
 pub use passkey::{
     MatchedLoginSummary, base_registrable_domain, extract_url_host, uri_rule_matches_page,

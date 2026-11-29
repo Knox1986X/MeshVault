@@ -6,13 +6,17 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Fingerprint
@@ -20,6 +24,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,8 +39,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,8 +63,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import ai.meshvault.cloud.CloudOAuthManager
 import ai.meshvault.cloud.OAuthCloudProvider
 import ai.meshvault.crypto.BiometricKeyManager
@@ -63,6 +76,9 @@ import ai.meshvault.data.VaultRepository
 import ai.meshvault.media.ThumbnailCache
 import ai.meshvault.p2p.P2pSyncManager
 import ai.meshvault.sync.MediaBackupWorker
+import ai.meshvault.update.GitHubReleaseCheck
+import ai.meshvault.update.GitHubUpdater
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.meshvault_ffi.FfiAuditSummary
@@ -71,10 +87,12 @@ import uniffi.meshvault_ffi.FfiSecretItem
 
 private val MeshDarkColors = darkColorScheme(
     primary = Color(0xFF10B981),
+    onPrimary = Color(0xFF042F2E),
     secondary = Color(0xFF22D3EE),
-    background = Color(0xFF090D14),
-    surface = Color(0xFF111825),
-    surfaceVariant = Color(0xFF172032)
+    background = Color(0xFF070B12),
+    surface = Color(0xFF0E1522),
+    surfaceVariant = Color(0xFF162133),
+    outline = Color(0xFF1E293B)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,9 +103,16 @@ fun MeshVaultApp(
     onConsumeIncomingUri: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val unlocked by VaultRepository.unlocked.collectAsState()
+
+    val prefs = remember { context.getSharedPreferences("meshvault_prefs", Context.MODE_PRIVATE) }
+    var autoCheckUpdates by remember { mutableStateOf(prefs.getBoolean("auto_check_updates", true)) }
+    var autoLockMinutes by remember { mutableIntStateOf(prefs.getInt("auto_lock_minutes", 5)) }
+    var latestRelease by remember { mutableStateOf<GitHubReleaseCheck?>(null) }
+    var updateBannerDismissed by remember { mutableStateOf(false) }
 
     val bioManager = remember { BiometricKeyManager(context) }
     val p2pManager = remember { P2pSyncManager(context) }
@@ -96,10 +121,50 @@ fun MeshVaultApp(
     var recoveryDisplay by remember { mutableStateOf<String?>(null) }
     var pendingPairingUri by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var backgroundPausedAtMs by remember { mutableLongStateOf(0L) }
+    var clipboardClearJob by remember { mutableStateOf<Job?>(null) }
+
+    fun lockNow() {
+        p2pManager.stopAll()
+        ThumbnailCache.clear()
+        VaultRepository.lock()
+    }
+
+    DisposableEffect(lifecycleOwner, autoLockMinutes, unlocked) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    backgroundPausedAtMs = System.currentTimeMillis()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (unlocked && autoLockMinutes > 0 && backgroundPausedAtMs > 0L) {
+                        val elapsedMs = System.currentTimeMillis() - backgroundPausedAtMs
+                        if (elapsedMs >= autoLockMinutes * 60_000L) {
+                            lockNow()
+                        }
+                    }
+                    backgroundPausedAtMs = 0L
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             p2pManager.stopAll()
+        }
+    }
+
+    LaunchedEffect(autoCheckUpdates) {
+        if (autoCheckUpdates && latestRelease == null) {
+            GitHubUpdater.checkForUpdate().onSuccess { rel ->
+                latestRelease = rel
+            }
         }
     }
 
@@ -122,10 +187,10 @@ fun MeshVaultApp(
                                 refreshToken = outcome.refreshToken
                             )
                         }
-                        snackbarHostState.showSnackbar("Connected ${outcome.provider.name} via OAuth2 PKCE!")
+                        snackbarHostState.showSnackbar("Подключено: ${outcome.provider.name} (OAuth2 PKCE)")
                     }
                     .onFailure { err ->
-                        snackbarHostState.showSnackbar("OAuth error: ${err.message}")
+                        snackbarHostState.showSnackbar("Ошибка OAuth: ${err.message}")
                     }
             }
             "mvpair" -> {
@@ -143,6 +208,7 @@ fun MeshVaultApp(
             UnlockScreen(
                 hasExisting = VaultRepository.hasExistingVault(context),
                 hasBiometric = bioManager.hasWrappedSecret(),
+                latestRelease = latestRelease,
                 onCreate = { pw ->
                     scope.launch {
                         runCatching { VaultRepository.createVault(context, pw) }
@@ -150,21 +216,21 @@ fun MeshVaultApp(
                                 recoveryDisplay = rec
                                 MediaBackupWorker.schedule(context)
                             }
-                            .onFailure { snackbarHostState.showSnackbar(it.message ?: "Create failed") }
+                            .onFailure { snackbarHostState.showSnackbar(it.message ?: "Ошибка создания сейфа") }
                     }
                 },
                 onUnlockPassword = { pw ->
                     scope.launch {
                         runCatching { VaultRepository.unlockWithPassword(context, pw) }
                             .onSuccess { MediaBackupWorker.schedule(context) }
-                            .onFailure { snackbarHostState.showSnackbar("Invalid master password") }
+                            .onFailure { snackbarHostState.showSnackbar("Неверный мастер-пароль") }
                     }
                 },
                 onUnlockRecovery = { code ->
                     scope.launch {
                         runCatching { VaultRepository.unlockWithRecovery(context, code) }
                             .onSuccess { MediaBackupWorker.schedule(context) }
-                            .onFailure { snackbarHostState.showSnackbar("Invalid MV1 recovery code") }
+                            .onFailure { snackbarHostState.showSnackbar("Неверный ключ восстановления MV1") }
                     }
                 },
                 onUnlockBiometric = {
@@ -215,57 +281,77 @@ fun MeshVaultApp(
         }
 
         Scaffold(
+            containerColor = MeshDarkColors.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    title = { Text("MeshVault", fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF0A0F1A)),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("MeshVault", fontWeight = FontWeight.Bold)
+                            if (latestRelease?.updateAvailable == true) {
+                                Surface(
+                                    onClick = { selectedTab = 3 },
+                                    color = Color(0xFF0E2B24),
+                                    border = BorderStroke(1.dp, Color(0xFF10B981)),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        "Обновление",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
                     actions = {
                         IconButton(onClick = {
                             scope.launch {
                                 val rep = VaultRepository.syncNow()
                                 reloadAll()
                                 snackbarHostState.showSnackbar(
-                                    "Mesh Sync: ${rep?.appliedRemoteSnapshots ?: 0} snapshots merged"
+                                    "Синхронизация: ${rep?.appliedRemoteSnapshots ?: 0} снимков объединено"
                                 )
                             }
                         }) {
-                            Icon(Icons.Default.CloudSync, contentDescription = "Sync Mesh")
+                            Icon(Icons.Default.CloudSync, contentDescription = "Синхронизация")
                         }
-                        IconButton(onClick = {
-                            p2pManager.stopAll()
-                            ThumbnailCache.clear()
-                            VaultRepository.lock()
-                        }) {
-                            Icon(Icons.Default.Lock, contentDescription = "Lock & Zeroize")
+                        IconButton(onClick = { lockNow() }) {
+                            Icon(Icons.Default.Lock, contentDescription = "Заблокировать")
                         }
                     }
                 )
             },
             bottomBar = {
-                NavigationBar {
+                NavigationBar(containerColor = Color(0xFF0A0F1A)) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = { Icon(Icons.Default.Key, contentDescription = null) },
-                        label = { Text("Vault") }
+                        label = { Text("Сейф") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
-                        label = { Text("Gallery") }
+                        label = { Text("Галерея") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         icon = { Icon(Icons.Default.CloudSync, contentDescription = null) },
-                        label = { Text("Mesh & P2P") }
+                        label = { Text("Сеть") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
                         icon = { Icon(Icons.Default.Security, contentDescription = null) },
-                        label = { Text("Audit") }
+                        label = { Text("Ещё") }
                     )
                 }
             }
@@ -274,8 +360,48 @@ fun MeshVaultApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 14.dp)
             ) {
+                if (!updateBannerDismissed && latestRelease?.updateAvailable == true) {
+                    val rel = latestRelease
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF0D2420)),
+                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    "Доступно обновление GitHub (${rel?.targetCommitSha})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row {
+                                TextButton(onClick = { selectedTab = 3 }) { Text("Открыть") }
+                                TextButton(onClick = { updateBannerDismissed = true }) { Text("✕") }
+                            }
+                        }
+                    }
+                }
+
                 recoveryDisplay?.let { code ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF31240C)),
@@ -284,11 +410,11 @@ fun MeshVaultApp(
                             .padding(vertical = 8.dp)
                     ) {
                         Column(Modifier.padding(12.dp)) {
-                            Text("Save 256-bit Recovery Key Offline:", fontWeight = FontWeight.Bold)
+                            Text("Сохраните 256-битный ключ восстановления:", fontWeight = FontWeight.Bold)
                             Text(code, fontFamily = FontFamily.Monospace)
                             Spacer(Modifier.height(6.dp))
                             OutlinedButton(onClick = { recoveryDisplay = null }) {
-                                Text("I Saved It Safely")
+                                Text("Ключ сохранён")
                             }
                         }
                     }
@@ -299,14 +425,24 @@ fun MeshVaultApp(
                         secrets = secrets,
                         totpCodes = totpCodes,
                         onCopy = { title, secret ->
-                            copySensitive(context, title, secret)
+                            copySensitiveWithAutoClear(context, title, secret)
+                            clipboardClearJob?.cancel()
+                            clipboardClearJob = scope.launch {
+                                delay(30_000L)
+                                clearClipboard(context)
+                            }
                             scope.launch {
-                                snackbarHostState.showSnackbar("Copied '$title' (IS_SENSITIVE)")
+                                snackbarHostState.showSnackbar("Скопировано «$title» (очистка буфера через 30с)")
                             }
                         },
-                        onSaved = { scope.launch { reloadAll() } }
+                        onSaved = { scope.launch { reloadAll() } },
+                        onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
-                    1 -> EncryptedGalleryTab(media = media)
+                    1 -> EncryptedGalleryTab(
+                        media = media,
+                        onChanged = { scope.launch { reloadAll() } },
+                        onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                    )
                     2 -> MeshAndP2pScreen(
                         p2pManager = p2pManager,
                         oauthManager = oauthManager,
@@ -318,6 +454,18 @@ fun MeshVaultApp(
                     3 -> AuditAndSettingsScreen(
                         activity = activity,
                         audit = audit,
+                        latestRelease = latestRelease,
+                        autoCheckUpdates = autoCheckUpdates,
+                        autoLockMinutes = autoLockMinutes,
+                        onToggleAutoCheckUpdates = { enabled ->
+                            autoCheckUpdates = enabled
+                            prefs.edit().putBoolean("auto_check_updates", enabled).apply()
+                        },
+                        onChangeAutoLockMinutes = { mins ->
+                            autoLockMinutes = mins
+                            prefs.edit().putInt("auto_lock_minutes", mins).apply()
+                        },
+                        onReleaseChecked = { latestRelease = it },
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
                 }
@@ -330,6 +478,7 @@ fun MeshVaultApp(
 private fun UnlockScreen(
     hasExisting: Boolean,
     hasBiometric: Boolean,
+    latestRelease: GitHubReleaseCheck?,
     onCreate: (String) -> Unit,
     onUnlockPassword: (String) -> Unit,
     onUnlockRecovery: (String) -> Unit,
@@ -340,7 +489,10 @@ private fun UnlockScreen(
     var recoveryMode by remember { mutableStateOf(false) }
     var createMode by remember { mutableStateOf(!hasExisting) }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
+    Scaffold(
+        containerColor = MeshDarkColors.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -352,7 +504,7 @@ private fun UnlockScreen(
             Text("MeshVault", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Zero-Knowledge Passwords + Seekable Media + P2P Mesh",
+                "Zero-Knowledge пароли, Passkeys, шифрованная галерея и P2P",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -364,13 +516,13 @@ private fun UnlockScreen(
                 label = {
                     Text(
                         when {
-                            recoveryMode -> "MV1-... 256-Bit Recovery Code"
-                            createMode -> "Choose Master Password"
-                            else -> "Master Password"
+                            recoveryMode -> "Ключ восстановления MV1-..."
+                            createMode -> "Придумайте мастер-пароль"
+                            else -> "Мастер-пароль"
                         }
                     )
                 },
-                visualTransformation = if (recoveryMode) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                visualTransformation = if (recoveryMode) VisualTransformation.None else PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -389,9 +541,9 @@ private fun UnlockScreen(
             ) {
                 Text(
                     when {
-                        recoveryMode -> "Unlock with Recovery Key"
-                        createMode -> "Initialize Argon2id Vault"
-                        else -> "Unlock Vault"
+                        recoveryMode -> "Восстановить по MV1"
+                        createMode -> "Создать зашифрованный сейф"
+                        else -> "Разблокировать"
                     }
                 )
             }
@@ -403,8 +555,8 @@ private fun UnlockScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Fingerprint, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Unlock with StrongBox Biometrics")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Войти по отпечатку (StrongBox)")
                 }
             }
 
@@ -415,22 +567,31 @@ private fun UnlockScreen(
                     createMode = false
                     password = ""
                 }) {
-                    Text(if (recoveryMode) "Use Master Password Instead" else "Use MV1 Recovery Code")
+                    Text(if (recoveryMode) "Использовать мастер-пароль" else "Войти по ключу MV1")
                 }
                 Spacer(Modifier.height(6.dp))
-                OutlinedButton(onClick = {
+                TextButton(onClick = {
                     createMode = !createMode
                     recoveryMode = false
                     password = ""
                 }) {
-                    Text(if (createMode) "Switch to Unlock Existing" else "Create New Vault Instead")
+                    Text(if (createMode) "Открыть существующий сейф" else "Создать новый сейф")
                 }
+            }
+
+            if (latestRelease?.updateAvailable == true) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Доступно обновление с GitHub (${latestRelease.targetCommitSha}) — можно установить после входа",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
             }
         }
     }
 }
 
-private fun copySensitive(context: Context, label: String, value: String) {
+private fun copySensitiveWithAutoClear(context: Context, label: String, value: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val clip = ClipData.newPlainText(label, value).apply {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -440,4 +601,13 @@ private fun copySensitive(context: Context, label: String, value: String) {
         }
     }
     cm.setPrimaryClip(clip)
+}
+
+private fun clearClipboard(context: Context) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        runCatching { cm.clearPrimaryClip() }
+    } else {
+        runCatching { cm.setPrimaryClip(ClipData.newPlainText("", "")) }
+    }
 }

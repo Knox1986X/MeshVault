@@ -1,5 +1,12 @@
 package ai.meshvault.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.autofill.AutofillManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,51 +14,84 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import ai.meshvault.BuildConfig
 import ai.meshvault.crypto.BiometricKeyManager
 import ai.meshvault.data.VaultRepository
 import ai.meshvault.sync.MediaBackupWorker
+import ai.meshvault.update.GitHubReleaseCheck
+import ai.meshvault.update.GitHubUpdater
 import kotlinx.coroutines.launch
 import uniffi.meshvault_ffi.FfiAuditSummary
+import java.io.File
 
 @Composable
 fun AuditAndSettingsScreen(
     activity: FragmentActivity,
     audit: FfiAuditSummary?,
+    latestRelease: GitHubReleaseCheck?,
+    autoCheckUpdates: Boolean,
+    autoLockMinutes: Int,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onChangeAutoLockMinutes: (Int) -> Unit,
+    onReleaseChecked: (GitHubReleaseCheck) -> Unit,
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val bioManager = remember { BiometricKeyManager(context) }
+    val autofillMgr = remember { context.getSystemService(AutofillManager::class.java) }
+    val autofillEnabled = remember {
+        runCatching { autofillMgr?.hasEnabledAutofillServices() == true }.getOrDefault(false)
+    }
 
     var showBiometricEnroll by remember { mutableStateOf(false) }
     var showRotatePassword by remember { mutableStateOf(false) }
+
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
 
     Column(
         modifier = Modifier
@@ -59,43 +99,270 @@ fun AuditAndSettingsScreen(
             .padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Card(Modifier.fillMaxWidth()) {
+        // 1. GitHub Auto-Updater Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101928)),
+            border = BorderStroke(
+                1.dp,
+                if (latestRelease?.updateAvailable == true) Color(0xFF10B981) else Color(0xFF1E293B)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Автообновление с GitHub", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Установлено: v${BuildConfig.VERSION_NAME} • ${BuildConfig.GIT_SHA}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Проверять обновления при запуске",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Switch(
+                        checked = autoCheckUpdates,
+                        onCheckedChange = onToggleAutoCheckUpdates
+                    )
+                }
+
+                latestRelease?.let { rel ->
+                    val mb = (rel.apkAsset?.sizeBytes ?: 0L) / (1024.0 * 1024.0)
+                    Text(
+                        if (rel.updateAvailable) {
+                            "Доступна новая сборка: ${rel.targetCommitSha} (${String.format("%.1f", mb)} МБ)"
+                        } else {
+                            "У вас актуальная сборка (${rel.tagName} • ${rel.targetCommitSha})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (rel.updateAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (downloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "Скачивание и проверка SHA-256: ${(downloadProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = !checkingUpdate && !downloadingUpdate,
+                        onClick = {
+                            checkingUpdate = true
+                            scope.launch {
+                                GitHubUpdater.checkForUpdate()
+                                    .onSuccess { rel ->
+                                        onReleaseChecked(rel)
+                                        onMessage(
+                                            if (rel.updateAvailable) {
+                                                "Найдено обновление ${rel.targetCommitSha}"
+                                            } else {
+                                                "Обновлений пока нет (${rel.targetCommitSha})"
+                                            }
+                                        )
+                                    }
+                                    .onFailure { onMessage("Ошибка проверки GitHub: ${it.message}") }
+                                checkingUpdate = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (checkingUpdate) "Проверка..." else "Проверить")
+                    }
+
+                    val canDownload = latestRelease?.apkAsset != null
+                    Button(
+                        enabled = canDownload && !downloadingUpdate,
+                        onClick = {
+                            val cached = downloadedApk
+                            if (cached != null && cached.exists()) {
+                                val started = GitHubUpdater.launchApkInstaller(context, cached)
+                                if (!started) {
+                                    onMessage("Разрешите установку из MeshVault и нажмите ещё раз")
+                                }
+                                return@Button
+                            }
+                            val rel = latestRelease ?: return@Button
+                            downloadingUpdate = true
+                            downloadProgress = 0f
+                            scope.launch {
+                                GitHubUpdater.downloadAndVerifyApk(
+                                    context = context,
+                                    release = rel,
+                                    onProgress = { p -> downloadProgress = p }
+                                ).onSuccess { file ->
+                                    downloadedApk = file
+                                    val started = GitHubUpdater.launchApkInstaller(context, file)
+                                    onMessage(
+                                        if (started) {
+                                            "SHA-256 подтверждён! Запущен установщик Android"
+                                        } else {
+                                            "Разрешите установку обновлений в настройках и нажмите «Установить»"
+                                        }
+                                    )
+                                }.onFailure { err ->
+                                    onMessage("Ошибка загрузки APK: ${err.message}")
+                                }
+                                downloadingUpdate = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (downloadedApk != null) "Установить" else "Скачать APK")
+                    }
+                }
+            }
+        }
+
+        // 2. Offline Password Security Audit Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(Modifier.padding(14.dp)) {
                 Text(
-                    "Offline Security Score: ${audit?.score ?: 100}/100",
+                    "Офлайн-аудит безопасности: ${audit?.score ?: 100}/100",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Logins: ${audit?.totalLogins ?: 0} • Weak: ${audit?.weakCount ?: 0} • " +
-                        "Reused: ${audit?.reusedGroups ?: 0} • Missing 2FA: ${audit?.missingTotpCount ?: 0}",
-                    style = MaterialTheme.typography.bodySmall
+                    "Логинов: ${audit?.totalLogins ?: 0} • Слабых: ${audit?.weakCount ?: 0} • " +
+                        "Повторы: ${audit?.reusedGroups ?: 0} • Без 2FA: ${audit?.missingTotpCount ?: 0}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        audit?.findingMessages?.forEach { msg ->
-            Card(Modifier.fillMaxWidth()) {
+        audit?.findingMessages?.take(6)?.forEach { msg ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0E1522)),
+                border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
             }
         }
 
-        Card(Modifier.fillMaxWidth()) {
+        // 3. System Autofill & Passkey Integration
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Device Security & Smart Storage", fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (autofillEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    )
+                    Column {
+                        Text("Автозаполнение и Passkeys Android", fontWeight = FontWeight.Bold)
+                        Text(
+                            if (autofillEnabled) {
+                                "Служба автозаполнения MeshVault активна"
+                            } else {
+                                "Включите MeshVault в настройках автозаполнения и Passkeys"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            Intent(
+                                Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                        } else {
+                            Intent(Settings.ACTION_SETTINGS)
+                        }
+                        runCatching { context.startActivity(intent) }
+                            .onFailure {
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Открыть настройки Автозаполнения / Passkeys")
+                }
+            }
+        }
+
+        // 4. Auto-lock & Vault Security Controls
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.LockClock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Text("Автоблокировка и защита сейфа", fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(1 to "1 мин", 5 to "5 мин", 15 to "15 мин", 0 to "Выкл").forEach { (mins, label) ->
+                        FilterChip(
+                            selected = autoLockMinutes == mins,
+                            onClick = { onChangeAutoLockMinutes(mins) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
 
                 OutlinedButton(
                     onClick = { showBiometricEnroll = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Fingerprint, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         if (bioManager.hasWrappedSecret()) {
-                            "Re-enroll StrongBox Biometric Unlock"
+                            "Обновить вход по отпечатку (StrongBox)"
                         } else {
-                            "Enable StrongBox Biometric Unlock"
+                            "Включить вход по отпечатку (StrongBox)"
                         }
                     )
                 }
@@ -105,8 +372,8 @@ fun AuditAndSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Password, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Rotate Master Password (Zero Media Re-Encryption)")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Сменить мастер-пароль (без перешифровки фото)")
                 }
 
                 Button(
@@ -114,15 +381,15 @@ fun AuditAndSettingsScreen(
                         scope.launch {
                             val rep = MediaBackupWorker.freeUpSyncedOriginals(context)
                             onMessage(
-                                "Verified quorum on ${rep.evaluatedFiles} items; freed ${rep.freedFiles} files (${rep.freedBytes / (1024 * 1024)} MiB)"
+                                "Проверено по кворуму: ${rep.evaluatedFiles}; освобождено: ${rep.freedFiles} (${rep.freedBytes / (1024 * 1024)} МБ)"
                             )
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.CleaningServices, contentDescription = null)
-                    Spacer(Modifier.padding(4.dp))
-                    Text("Smart Free Up Space (Quorum-Verified)")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Освободить память (проверено облачным кворумом)")
                 }
             }
         }
@@ -132,12 +399,12 @@ fun AuditAndSettingsScreen(
         var pw by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showBiometricEnroll = false },
-            title = { Text("Enroll StrongBox Biometrics") },
+            title = { Text("Привязать биометрию StrongBox") },
             text = {
                 OutlinedTextField(
                     value = pw,
                     onValueChange = { pw = it },
-                    label = { Text("Confirm Current Master Password") },
+                    label = { Text("Подтвердите мастер-пароль") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
@@ -148,12 +415,12 @@ fun AuditAndSettingsScreen(
                     bioManager.enrollBiometricUnlock(
                         activity = activity,
                         masterPassword = pw,
-                        onSuccess = { onMessage("StrongBox biometric unlock enabled") },
-                        onError = { err -> onMessage("Biometric error: $err") }
+                        onSuccess = { onMessage("Биометрическая разблокировка StrongBox включена") },
+                        onError = { err -> onMessage("Ошибка биометрии: $err") }
                     )
-                }) { Text("Bind Biometrics") }
+                }) { Text("Привязать") }
             },
-            dismissButton = { TextButton(onClick = { showBiometricEnroll = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showBiometricEnroll = false }) { Text("Отмена") } }
         )
     }
 
@@ -161,17 +428,17 @@ fun AuditAndSettingsScreen(
         var newPw by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showRotatePassword = false },
-            title = { Text("Rotate Master Password") },
+            title = { Text("Сменить мастер-пароль") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Re-wraps VaultRootKey with a fresh Argon2id salt in milliseconds without touching media chunks.",
+                        "Перешифровывает только VaultRootKey с новой солью Argon2id за миллисекунды.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = newPw,
                         onValueChange = { newPw = it },
-                        label = { Text("New Master Password") },
+                        label = { Text("Новый мастер-пароль (мин. 8 симв.)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
@@ -184,12 +451,12 @@ fun AuditAndSettingsScreen(
                         scope.launch {
                             VaultRepository.rotateMasterPassword(newPw)
                             showRotatePassword = false
-                            onMessage("Master Password rotated successfully")
+                            onMessage("Мастер-пароль обновлён")
                         }
                     }
-                ) { Text("Rotate Key") }
+                ) { Text("Сменить") }
             },
-            dismissButton = { TextButton(onClick = { showRotatePassword = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showRotatePassword = false }) { Text("Отмена") } }
         )
     }
 }

@@ -83,6 +83,17 @@ object VaultRepository {
         handle?.listSecrets().orEmpty()
     }
 
+    suspend fun deleteSecret(secretId: String) = withContext(Dispatchers.IO) {
+        val h = requireNotNull(handle) { "Vault is locked" }
+        h.deleteSecret(secretId)
+    }
+
+    suspend fun generateSshKey(title: String, username: String): String =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Vault is locked" }
+            h.generateSshKey(title, username)
+        }
+
     suspend fun upsertSecret(
         id: String?,
         kind: String,
@@ -124,15 +135,46 @@ object VaultRepository {
         handle?.listMedia().orEmpty()
     }
 
+    suspend fun ensureMediaFolder(parentId: String?, pathSegments: List<String>): String? =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Vault is locked" }
+            h.ensureMediaFolder(parentId, pathSegments)
+        }
+
     suspend fun ingestMediaBytes(
         name: String,
         mimeType: String,
         bytes: ByteArray,
         microThumbB64: String?
+    ): String = ingestMediaIntoFolder(name, mimeType, bytes, microThumbB64, null)
+
+    suspend fun ingestMediaIntoFolder(
+        name: String,
+        mimeType: String,
+        bytes: ByteArray,
+        microThumbB64: String?,
+        parentId: String?
     ): String = withContext(Dispatchers.IO) {
         val h = requireNotNull(handle) { "Vault is locked" }
-        h.ingestMediaBytes(name, mimeType, bytes, microThumbB64)
+        h.ingestMediaIntoFolder(name, mimeType, bytes, microThumbB64, parentId)
     }
+
+    suspend fun deleteMediaNode(nodeId: String): Int = withContext(Dispatchers.IO) {
+        val h = requireNotNull(handle) { "Vault is locked" }
+        h.deleteMediaNode(nodeId).toInt()
+    }
+
+    suspend fun moveMediaNode(nodeId: String, newParentId: String?, newName: String?) =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Vault is locked" }
+            h.moveMediaNode(nodeId, newParentId, newName)
+        }
+
+    suspend fun readMediaRange(assetId: String, offset: Long, len: Long): ByteArray =
+        withContext(Dispatchers.IO) {
+            val h = requireNotNull(handle) { "Vault is locked" }
+            h.readMediaRange(assetId, offset.toULong(), len.toULong())
+        }
 
     suspend fun runAudit(): FfiAuditSummary? = withContext(Dispatchers.IO) {
         handle?.runAudit()

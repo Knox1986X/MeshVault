@@ -6,6 +6,7 @@ import type {
   BrowserBridgeStatusDto,
   BrowserEventDto,
   BrowserHostInstallReport,
+  GitHubUpdateDto,
   MediaDto,
   P2pPairingInfoDto,
   P2pSyncReportDto,
@@ -157,9 +158,31 @@ class BrowserPreviewState {
 
   media: MediaDto[] = [
     {
+      id: "a1000000-0000-4000-8000-000000000099",
+      name: "Frankfurt & Alps",
+      kind: "Folder",
+      parent_id: null,
+      folder_path: "",
+      mime_type: "inode/directory",
+      total_bytes: 0,
+      chunk_count: 0,
+      micro_thumb_b64: null,
+      cover_thumb_b64: makeThumbSvg("HEIC • 9 FastCDC chunks", "#0f766e", "#1d4ed8"),
+      cover_asset_id: "a1000000-0000-4000-8000-000000000001",
+      cover_stream_url: null,
+      child_count: 2,
+      media_count: 2,
+      subfolder_count: 0,
+      albums: [],
+      stream_url: "",
+      created_at_ms: Date.now() - 30_000,
+    },
+    {
       id: "a1000000-0000-4000-8000-000000000001",
       name: "IMG_20261128_Frankfurt_Night.heic",
       kind: "Photo",
+      parent_id: "a1000000-0000-4000-8000-000000000099",
+      folder_path: "Frankfurt & Alps",
       mime_type: "image/heic",
       total_bytes: 8_420_112,
       chunk_count: 9,
@@ -173,6 +196,8 @@ class BrowserPreviewState {
       id: "a1000000-0000-4000-8000-000000000002",
       name: "VID_4K60_Alps_Drone.mp4",
       kind: "Video",
+      parent_id: "a1000000-0000-4000-8000-000000000099",
+      folder_path: "Frankfurt & Alps",
       mime_type: "video/mp4",
       total_bytes: 1_840_220_000,
       chunk_count: 1756,
@@ -186,6 +211,8 @@ class BrowserPreviewState {
       id: "a1000000-0000-4000-8000-000000000003",
       name: "CachyOS_Btrfs_Recovery_Key.pdf",
       kind: "Document",
+      parent_id: null,
+      folder_path: "",
       mime_type: "application/pdf",
       total_bytes: 620_400,
       chunk_count: 1,
@@ -199,6 +226,8 @@ class BrowserPreviewState {
       id: "a1000000-0000-4000-8000-000000000004",
       name: "Android_Pixel_Raw_0442.dng",
       kind: "Photo",
+      parent_id: null,
+      folder_path: "",
       mime_type: "image/x-adobe-dng",
       total_bytes: 34_112_800,
       chunk_count: 33,
@@ -496,16 +525,85 @@ export const vaultBridge = {
     };
   },
 
+  async ensureMediaFolder(
+    parentId: string | null,
+    pathSegments: string[]
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke<string | null>("ensure_media_folder", { parentId, pathSegments });
+    }
+    let cur = parentId;
+    for (const seg of pathSegments.map((s) => s.trim()).filter(Boolean)) {
+      const existing = preview.media.find(
+        (m) => m.kind === "Folder" && (m.parent_id ?? null) === cur && m.name === seg
+      );
+      if (existing) {
+        cur = existing.id;
+      } else {
+        const id = crypto.randomUUID();
+        preview.media.unshift({
+          id,
+          name: seg,
+          kind: "Folder",
+          parent_id: cur,
+          folder_path: "",
+          mime_type: "inode/directory",
+          total_bytes: 0,
+          chunk_count: 0,
+          micro_thumb_b64: null,
+          cover_thumb_b64: null,
+          child_count: 0,
+          media_count: 0,
+          subfolder_count: 0,
+          albums: [],
+          stream_url: "",
+          created_at_ms: Date.now(),
+        });
+        cur = id;
+      }
+    }
+    return cur;
+  },
+
+  async deleteMediaNode(nodeId: string): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke<number>("delete_media_node", { nodeId });
+    }
+    const queue = [nodeId];
+    const del = new Set<string>();
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      del.add(cur);
+      for (const m of preview.media) {
+        if (m.parent_id === cur && !del.has(m.id)) {
+          queue.push(m.id);
+        }
+      }
+    }
+    preview.media = preview.media.filter((m) => !del.has(m.id));
+    return del.size;
+  },
+
   async ingestMediaBytes(
     name: string,
     mimeType: string,
     bytesB64: string,
-    album = "Imported"
+    album = "Imported",
+    parentId: string | null = null,
+    microThumbB64: string | null = null
   ): Promise<string> {
     if (isTauriRuntime()) {
-      return invoke<string>("ingest_media_bytes", { name, mimeType, bytesB64, album });
+      return invoke<string>("ingest_media_bytes", {
+        name,
+        mimeType,
+        bytesB64,
+        album,
+        parentId,
+        microThumbB64,
+      });
     }
     const id = crypto.randomUUID();
+    const thumb = microThumbB64 || makeThumbSvg(`${name.slice(0, 16)} • FastCDC`, "#0f766e", "#1e3a8a");
     preview.media.unshift({
       id,
       name,
@@ -514,16 +612,44 @@ export const vaultBridge = {
         : mimeType.startsWith("image/")
           ? "Photo"
           : "Document",
+      parent_id: parentId,
+      folder_path: "",
       mime_type: mimeType || "application/octet-stream",
       total_bytes: Math.floor((bytesB64.length * 3) / 4),
       chunk_count: 1,
-      micro_thumb_b64: makeThumbSvg(`${name.slice(0, 16)} • FastCDC`, "#0f766e", "#1e3a8a"),
+      micro_thumb_b64: thumb,
       albums: [album],
       stream_url: "",
       tier: "Hot",
       dedup_saved_bytes: 0,
     });
+    if (parentId) {
+      const folder = preview.media.find((m) => m.id === parentId);
+      if (folder) {
+        folder.media_count = (folder.media_count ?? 0) + 1;
+        folder.child_count = (folder.child_count ?? 0) + 1;
+        if (!folder.cover_thumb_b64) {
+          folder.cover_thumb_b64 = thumb;
+        }
+      }
+    }
     return id;
+  },
+
+  async checkGithubUpdate(): Promise<GitHubUpdateDto> {
+    if (isTauriRuntime()) {
+      return invoke<GitHubUpdateDto>("check_github_update");
+    }
+    return {
+      current_version: "0.2.0",
+      release_tag: "preview-latest",
+      latest_commit: "latest",
+      release_url: "https://github.com/Knox1986X/MeshVault/releases/tag/preview-latest",
+      appimage_url:
+        "https://github.com/Knox1986X/MeshVault/releases/download/preview-latest/MeshVault-linux-x86_64.AppImage",
+      appimage_size: 16_488_952,
+      updated_at: null,
+    };
   },
 
   async detectLocalIps(): Promise<string[]> {

@@ -1,5 +1,6 @@
 package ai.meshvault.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,21 +10,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -34,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,11 +52,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.meshvault.data.VaultRepository
 import kotlinx.coroutines.launch
@@ -56,47 +70,76 @@ fun VaultSecretsTab(
     secrets: List<FfiSecretItem>,
     totpCodes: Map<String, Pair<String, Long>>,
     onCopy: (String, String) -> Unit,
-    onSaved: () -> Unit
+    onSaved: () -> Unit,
+    onMessage: (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var kindFilter by remember { mutableStateOf("All") }
+    var kindFilter by remember { mutableStateOf("Все") }
+    var editingItem by remember { mutableStateOf<FfiSecretItem?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showSshQuickDialog by remember { mutableStateOf(false) }
     var detailItem by remember { mutableStateOf<FfiSecretItem?>(null) }
 
     val filtered = remember(secrets, query, kindFilter) {
         secrets.filter { item ->
             val matchesKind = when (kindFilter) {
-                "All" -> true
+                "Все" -> true
+                "Логины" -> item.kind == "Login"
                 "2FA" -> item.hasTotp
-                else -> item.kind.equals(kindFilter, ignoreCase = true)
+                "Passkey" -> item.kind == "Passkey"
+                "SSH" -> item.kind == "SshKey"
+                "Заметки" -> item.kind == "SecureNote"
+                else -> true
             }
             val q = query.trim().lowercase()
             val matchesQuery = q.isEmpty() ||
                 item.title.lowercase().contains(q) ||
                 item.username.lowercase().contains(q) ||
-                (item.primaryUri?.lowercase()?.contains(q) == true)
+                (item.primaryUri?.lowercase()?.contains(q) == true) ||
+                (item.passkeyRpId?.lowercase()?.contains(q) == true)
             matchesKind && matchesQuery
         }
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAddDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Add Secret")
+            FloatingActionButton(
+                onClick = {
+                    editingItem = null
+                    showAddDialog = true
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = Color(0xFF042F2E)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Добавить запись")
             }
         }
     ) { innerPad ->
         Column(modifier = Modifier.padding(innerPad)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                placeholder = { Text("Search logins, SSH keys, passkeys, URIs...") },
-                singleLine = true,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
-            )
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = { Text("Поиск логинов, Passkey, SSH, URI...") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showSshQuickDialog = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
+                ) {
+                    Icon(Icons.Default.Terminal, contentDescription = "Новый SSH", modifier = Modifier.size(18.dp))
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -104,7 +147,7 @@ fun VaultSecretsTab(
                     .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("All", "Login", "2FA", "SshKey", "Passkey", "SecureNote").forEach { chip ->
+                listOf("Все", "Логины", "2FA", "Passkey", "SSH", "Заметки").forEach { chip ->
                     FilterChip(
                         selected = kindFilter == chip,
                         onClick = { kindFilter = chip },
@@ -113,71 +156,168 @@ fun VaultSecretsTab(
                 }
             }
 
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 84.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(filtered, key = { it.id }) { item ->
-                    Card(
-                        onClick = { detailItem = item },
-                        modifier = Modifier.fillMaxWidth()
+            if (filtered.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+                    border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(item.title, fontWeight = FontWeight.SemiBold)
-                                    if (item.username.isNotBlank()) {
-                                        Text(
-                                            item.username,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                        Text("Записей не найдено", fontWeight = FontWeight.Bold)
+                        Text(
+                            "Нажмите «+» внизу справа, чтобы добавить логин, TOTP 2FA, заметку или Passkey.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filtered, key = { it.id }) { item ->
+                        Card(
+                            onClick = { detailItem = item },
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF101827)),
+                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            color = Color(0xFF16243A),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    when (item.kind) {
+                                                        "Passkey" -> Icons.Default.Fingerprint
+                                                        "SshKey" -> Icons.Default.Terminal
+                                                        else -> Icons.Default.Key
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = if (item.kind == "Passkey") {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Column {
+                                            Text(
+                                                item.title,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (item.username.isNotBlank()) {
+                                                Text(
+                                                    item.username,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    AssistChip(onClick = { detailItem = item }, label = { Text(item.kind) })
+                                }
+
+                                (item.primaryUri ?: item.passkeyRpId)?.let { uri ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        uri,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                totpCodes[item.id]?.let { (code, rem) ->
+                                    Spacer(Modifier.height(8.dp))
+                                    Surface(
+                                        onClick = { onCopy("${item.title} 2FA", code) },
+                                        color = Color(0xFF0E232E),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    "2FA: ${code.chunked(3).joinToString(" ")}",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = MaterialTheme.colorScheme.secondary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    "${rem}s • нажми для копии",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            LinearProgressIndicator(
+                                                progress = { (rem.toFloat() / 30f).coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
-                                AssistChip(onClick = {}, label = { Text(item.kind) })
-                            }
 
-                            item.primaryUri?.let { uri ->
-                                Text(
-                                    uri,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            totpCodes[item.id]?.let { (code, rem) ->
                                 Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "2FA: ${code.chunked(3).joinToString(" ")} (${rem}s)",
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                LinearProgressIndicator(
-                                    progress = { (rem.toFloat() / 30f).coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                )
-                            }
-
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (item.password.isNotEmpty()) {
-                                    OutlinedButton(onClick = { onCopy(item.title, item.password) }) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = null)
-                                        Spacer(Modifier.padding(2.dp))
-                                        Text("Copy Secret")
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (item.username.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = { onCopy("${item.title} (логин)", item.username) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Логин", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
-                                }
-                                totpCodes[item.id]?.let { (code, _) ->
-                                    OutlinedButton(onClick = { onCopy("${item.title} 2FA", code) }) {
-                                        Text("Copy 2FA")
+                                    if (item.password.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { onCopy(item.title, item.password) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Пароль", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    item.sshPublicOpenssh?.let { sshPub ->
+                                        OutlinedButton(
+                                            onClick = { onCopy("${item.title} SSH Pub", sshPub) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("SSH Pub", style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                 }
                             }
@@ -189,11 +329,63 @@ fun VaultSecretsTab(
     }
 
     if (showAddDialog) {
-        AddSecretDialog(
-            onDismiss = { showAddDialog = false },
+        AddOrEditSecretDialog(
+            existing = editingItem,
+            onDismiss = {
+                showAddDialog = false
+                editingItem = null
+            },
             onSaved = {
                 showAddDialog = false
+                editingItem = null
                 onSaved()
+            }
+        )
+    }
+
+    if (showSshQuickDialog) {
+        var sshTitle by remember { mutableStateOf("Phone-GitHub") }
+        var sshUser by remember { mutableStateOf("git") }
+        AlertDialog(
+            onDismissRequest = { showSshQuickDialog = false },
+            title = { Text("Создать Ed25519 SSH-ключ") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Ключ генерируется внутри зашифрованного CRDT-сейфа и синхронизируется с CachyOS SSH-агентом.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = sshTitle,
+                        onValueChange = { sshTitle = it },
+                        label = { Text("Название (напр. Homelab)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = sshUser,
+                        onValueChange = { sshUser = it },
+                        label = { Text("Пользователь (напр. git / root)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = sshTitle.isNotBlank(),
+                    onClick = {
+                        showSshQuickDialog = false
+                        scope.launch {
+                            VaultRepository.generateSshKey(sshTitle.trim(), sshUser.trim())
+                            onSaved()
+                            onMessage("Создан Ed25519 SSH-ключ «${sshTitle.trim()}»")
+                        }
+                    }
+                ) { Text("Сгенерировать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSshQuickDialog = false }) { Text("Отмена") }
             }
         )
     }
@@ -203,33 +395,49 @@ fun VaultSecretsTab(
             item = item,
             totp = totpCodes[item.id],
             onCopy = onCopy,
+            onEdit = {
+                detailItem = null
+                editingItem = item
+                showAddDialog = true
+            },
+            onDelete = {
+                detailItem = null
+                scope.launch {
+                    VaultRepository.deleteSecret(item.id)
+                    onSaved()
+                    onMessage("Удалено из сейфа: ${item.title}")
+                }
+            },
             onDismiss = { detailItem = null }
         )
     }
 }
 
 @Composable
-private fun AddSecretDialog(
+private fun AddOrEditSecretDialog(
+    existing: FfiSecretItem?,
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
-    var kind by remember { mutableStateOf("Login") }
-    var title by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var pwLen by remember { mutableFloatStateOf(24f) }
-    var password by remember { mutableStateOf(VaultRepository.generateSecurePassword(24, true)) }
-    var uri by remember { mutableStateOf("") }
-    var totp by remember { mutableStateOf("") }
-    var sshPub by remember { mutableStateOf("") }
-    var passkeyRp by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf(existing?.kind ?: "Login") }
+    var title by remember { mutableStateOf(existing?.title ?: "") }
+    var username by remember { mutableStateOf(existing?.username ?: "") }
+    var pwLen by remember { mutableFloatStateOf((existing?.password?.length?.coerceIn(14, 48) ?: 24).toFloat()) }
+    var password by remember {
+        mutableStateOf(existing?.password ?: VaultRepository.generateSecurePassword(24, true))
+    }
+    var uri by remember { mutableStateOf(existing?.primaryUri ?: "") }
+    var totp by remember { mutableStateOf(existing?.totpSecret ?: "") }
+    var sshPub by remember { mutableStateOf(existing?.sshPublicOpenssh ?: "") }
+    var passkeyRp by remember { mutableStateOf(existing?.passkeyRpId ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var saving by remember { mutableStateOf(false) }
 
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Encrypted Vault Item") },
+        title = { Text(if (existing == null) "Новая запись в сейф" else "Редактировать запись") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -247,14 +455,14 @@ private fun AddSecretDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title") },
+                    label = { Text("Название") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Username / Email / Identity") },
+                    label = { Text("Логин / Email") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -263,17 +471,17 @@ private fun AddSecretDialog(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Secret / Password (${password.length} chars)") },
+                        label = { Text("Пароль / Секрет (${password.length} симв.)") },
                         trailingIcon = {
                             IconButton(onClick = {
                                 password = VaultRepository.generateSecurePassword(pwLen.toInt(), true)
                             }) {
-                                Icon(Icons.Default.Casino, contentDescription = "Regenerate CSPRNG")
+                                Icon(Icons.Default.Casino, contentDescription = "Сгенерировать CSPRNG")
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Generator length: ${pwLen.toInt()}", style = MaterialTheme.typography.labelSmall)
+                    Text("Длина генератора: ${pwLen.toInt()}", style = MaterialTheme.typography.labelSmall)
                     Slider(
                         value = pwLen,
                         onValueChange = {
@@ -288,14 +496,14 @@ private fun AddSecretDialog(
                     OutlinedTextField(
                         value = uri,
                         onValueChange = { uri = it },
-                        label = { Text("Website URI (https://...)") },
+                        label = { Text("Адрес сайта (https://...)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = totp,
                         onValueChange = { totp = it },
-                        label = { Text("TOTP Base32 Secret (optional)") },
+                        label = { Text("Секрет TOTP Base32 (опционально)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -305,7 +513,7 @@ private fun AddSecretDialog(
                     OutlinedTextField(
                         value = sshPub,
                         onValueChange = { sshPub = it },
-                        label = { Text("OpenSSH Public Key") },
+                        label = { Text("Публичный ключ OpenSSH") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -314,7 +522,7 @@ private fun AddSecretDialog(
                     OutlinedTextField(
                         value = passkeyRp,
                         onValueChange = { passkeyRp = it },
-                        label = { Text("WebAuthn Relying Party ID (e.g. github.com)") },
+                        label = { Text("Relying Party ID (напр. github.com)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -323,7 +531,7 @@ private fun AddSecretDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Notes") },
+                    label = { Text("Заметка") },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -335,15 +543,15 @@ private fun AddSecretDialog(
                     saving = true
                     scope.launch {
                         VaultRepository.upsertSecret(
-                            id = null,
+                            id = existing?.id,
                             kind = kind,
-                            title = title,
-                            username = username,
+                            title = title.trim(),
+                            username = username.trim(),
                             password = password,
                             uri = uri.takeIf { it.isNotBlank() },
                             totpSecret = totp.takeIf { it.isNotBlank() },
                             sshPublicKey = sshPub.takeIf { it.isNotBlank() },
-                            sshPrivateKey = if (kind == "SshKey") password else null,
+                            sshPrivateKey = if (kind == "SshKey" && existing == null) password else null,
                             passkeyRpId = passkeyRp.takeIf { it.isNotBlank() },
                             notes = notes
                         )
@@ -351,11 +559,11 @@ private fun AddSecretDialog(
                     }
                 }
             ) {
-                Text("Save CRDT Item")
+                Text("Сохранить")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Отмена") }
         }
     )
 }
@@ -365,16 +573,25 @@ private fun SecretDetailDialog(
     item: FfiSecretItem,
     totp: Pair<String, Long>?,
     onCopy: (String, String) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var showSecret by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(item.title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Kind: ${item.kind}", style = MaterialTheme.typography.labelMedium)
-                Text("User: ${item.username}")
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Тип: ${item.kind}", style = MaterialTheme.typography.labelMedium)
+                if (item.username.isNotBlank()) {
+                    Text("Логин: ${item.username}")
+                }
                 item.primaryUri?.let { Text("URI: $it", fontFamily = FontFamily.Monospace) }
                 if (item.password.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,14 +603,14 @@ private fun SecretDetailDialog(
                         IconButton(onClick = { showSecret = !showSecret }) {
                             Icon(
                                 if (showSecret) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = "Toggle visibility"
+                                contentDescription = "Показать или скрыть"
                             )
                         }
                     }
                 }
                 totp?.let { (code, rem) ->
                     Text(
-                        "Live TOTP: $code (${rem}s)",
+                        "Live TOTP: ${code.chunked(3).joinToString(" ")} (${rem}s)",
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold
@@ -403,28 +620,61 @@ private fun SecretDetailDialog(
                     Text("Passkey RP: $rp", fontFamily = FontFamily.Monospace)
                 }
                 item.passkeyCredentialId?.let { cid ->
-                    Text("Credential ID: ${cid.take(28)}...", fontFamily = FontFamily.Monospace)
+                    Text("Credential ID: ${cid.take(32)}...", fontFamily = FontFamily.Monospace)
                 }
                 item.sshPublicOpenssh?.let { pk ->
-                    Text("SSH Pub: ${pk.take(48)}...", fontFamily = FontFamily.Monospace)
+                    Text("SSH Pub: ${pk.take(56)}...", fontFamily = FontFamily.Monospace)
                 }
                 if (item.notes.isNotBlank()) {
-                    Text("Notes: ${item.notes}", style = MaterialTheme.typography.bodySmall)
+                    Text("Заметка: ${item.notes}", style = MaterialTheme.typography.bodySmall)
                 }
-                Text(
-                    "CRDT HLC updated: ${item.updatedAtMs} ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Изменить")
+                    }
+                    OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = Color(0xFFFCA5A5),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Удалить", color = Color(0xFFFCA5A5))
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onCopy(item.title, item.password) }) {
-                Text("Copy Secret")
+            if (item.password.isNotEmpty()) {
+                Button(onClick = { onCopy(item.title, item.password) }) {
+                    Text("Копировать пароль")
+                }
+            } else {
+                Button(onClick = onDismiss) { Text("Готово") }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
         }
     )
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить «${item.title}»?") },
+            text = { Text("Запись будет помечена удалённой в CRDT-журнале.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
+            }
+        )
+    }
 }

@@ -40,27 +40,58 @@ jobs:
             fi
           fi
           bash apps/android/scripts/build-rust-ffi.sh
+      - name: Restore or Prepare Persistent Release Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.meshvault-signing
+          key: meshvault-android-preview-keystore-v1
       - name: Run JVM Unit Tests & Build Signed Installable Android APKs
         working-directory: apps/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          KEYSTORE_PASS=$(openssl rand -hex 24)
-          keytool -genkeypair -v \
-            -keystore /tmp/meshvault-preview.p12 \
-            -storetype PKCS12 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 3650 \
-            -alias meshvault \
-            -storepass "$KEYSTORE_PASS" \
-            -keypass "$KEYSTORE_PASS" \
-            -dname "CN=MeshVault Preview, O=MeshVault"
+          SIGN_DIR="/home/runner/.meshvault-signing"
+          mkdir -p "$SIGN_DIR"
 
-          export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-preview.p12
-          export MESHVAULT_KEYSTORE_PASS="$KEYSTORE_PASS"
-          export MESHVAULT_KEY_ALIAS=meshvault
-          export MESHVAULT_KEY_PASS="$KEYSTORE_PASS"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/meshvault-release.p12
+            export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-release.p12
+            export MESHVAULT_KEYSTORE_PASS="${ANDROID_KEYSTORE_PASS}"
+            export MESHVAULT_KEY_ALIAS="${ANDROID_KEY_ALIAS:-meshvault}"
+            export MESHVAULT_KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
+          else
+            if [ ! -f "$SIGN_DIR/preview.p12" ] || [ ! -f "$SIGN_DIR/pass.txt" ]; then
+              openssl rand -hex 24 > "$SIGN_DIR/pass.txt"
+              PASS=$(cat "$SIGN_DIR/pass.txt")
+              rm -f "$SIGN_DIR/preview.p12"
+              keytool -genkeypair -v \
+                -keystore "$SIGN_DIR/preview.p12" \
+                -storetype PKCS12 \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 3650 \
+                -alias meshvault \
+                -storepass "$PASS" \
+                -keypass "$PASS" \
+                -dname "CN=MeshVault Preview, O=MeshVault"
+            fi
+            PASS=$(cat "$SIGN_DIR/pass.txt")
+            export MESHVAULT_KEYSTORE_PATH="$SIGN_DIR/preview.p12"
+            export MESHVAULT_KEYSTORE_PASS="$PASS"
+            export MESHVAULT_KEY_ALIAS=meshvault
+            export MESHVAULT_KEY_PASS="$PASS"
+          fi
 
-          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+          GIT_SHORT=$(printf '%s' "${GITHUB_SHA}" | cut -c1-8)
+          BUILD_MS=$(date +%s000)
+
+          gradle testDebugUnitTest assembleDebug assembleRelease \
+            -PmeshvaultGitSha="$GIT_SHORT" \
+            -PmeshvaultBuildTimeMs="$BUILD_MS" \
+            --no-daemon
 
           mkdir -p "${GITHUB_WORKSPACE}/dist-android"
           cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-debug.apk"

@@ -12,8 +12,16 @@ android {
         applicationId = "ai.meshvault"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = (project.findProperty("meshvaultVersionCode")?.toString()?.toIntOrNull()) ?: 3
+        versionName = "0.3.0"
+
+        val gitSha = (project.findProperty("meshvaultGitSha")?.toString())
+            ?: System.getenv("GITHUB_SHA")?.take(8)
+            ?: "local"
+        val buildEpochMs = (project.findProperty("meshvaultBuildTimeMs")?.toString()?.toLongOrNull())
+            ?: System.currentTimeMillis()
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
+        buildConfigField("long", "BUILD_EPOCH_MS", "${buildEpochMs}L")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -57,6 +65,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -68,11 +77,13 @@ dependencies {
     implementation(libs.androidx.compose.icons)
     implementation(libs.androidx.compose.tooling.preview)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.autofill)
     implementation(libs.androidx.credentials)
+    implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)

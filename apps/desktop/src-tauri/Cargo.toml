@@ -19,6 +19,7 @@ hex.workspace = true
 meshvault-crypto = { path = "../../../crates/meshvault-crypto" }
 meshvault-sync = { path = "../../../crates/meshvault-sync" }
 meshvault-vault = { path = "../../../crates/meshvault-vault" }
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }

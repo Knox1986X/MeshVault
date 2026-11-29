@@ -86,12 +86,32 @@ pub struct MediaDto {
     pub id: String,
     pub name: String,
     pub kind: String,
+    pub parent_id: Option<String>,
+    pub folder_path: String,
     pub mime_type: String,
     pub total_bytes: u64,
     pub chunk_count: usize,
     pub micro_thumb_b64: Option<String>,
+    pub cover_thumb_b64: Option<String>,
+    pub cover_asset_id: Option<String>,
+    pub cover_stream_url: Option<String>,
+    pub child_count: u32,
+    pub media_count: u32,
+    pub subfolder_count: u32,
     pub albums: Vec<String>,
     pub stream_url: String,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GitHubUpdateDto {
+    pub current_version: String,
+    pub release_tag: String,
+    pub latest_commit: String,
+    pub release_url: String,
+    pub appimage_url: Option<String>,
+    pub appimage_size: Option<u64>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -416,23 +436,59 @@ async fn list_media(state: State<'_, AppState>) -> Result<Vec<MediaDto>, String>
     let guard = state.session.lock().await;
     let sess = guard.as_ref().ok_or("Vault is locked")?;
     Ok(sess
-        .state
-        .active_nodes()
+        .list_gallery_nodes()
         .into_iter()
-        .filter_map(|n| {
-            n.media.value.as_ref().map(|m| MediaDto {
-                id: n.id.to_string(),
-                name: n.name.value.clone(),
-                kind: format!("{:?}", n.kind),
-                mime_type: m.mime_type.clone(),
-                total_bytes: m.total_plain_bytes,
-                chunk_count: m.chunks.len(),
-                micro_thumb_b64: m.micro_thumb_b64.clone(),
-                albums: n.albums.value.clone(),
-                stream_url: format!("mvmedia://localhost/asset/{}", n.id),
-            })
+        .map(|g| {
+            let cover_stream_url = g
+                .cover_asset_id
+                .map(|cid| format!("mvmedia://localhost/asset/{cid}"));
+            MediaDto {
+                id: g.id.to_string(),
+                name: g.name,
+                kind: format!("{:?}", g.kind),
+                parent_id: g.parent_id.map(|u| u.to_string()),
+                folder_path: g.folder_path,
+                mime_type: g.mime_type,
+                total_bytes: g.total_bytes,
+                chunk_count: g.chunk_count as usize,
+                micro_thumb_b64: g.micro_thumb_b64,
+                cover_thumb_b64: g.cover_thumb_b64,
+                cover_asset_id: g.cover_asset_id.map(|u| u.to_string()),
+                cover_stream_url,
+                child_count: g.child_count,
+                media_count: g.media_count,
+                subfolder_count: g.subfolder_count,
+                albums: g.albums,
+                stream_url: format!("mvmedia://localhost/asset/{}", g.id),
+                created_at_ms: g.created_at_ms,
+            }
         })
         .collect())
+}
+
+#[tauri::command]
+async fn ensure_media_folder(
+    state: State<'_, AppState>,
+    parent_id: Option<String>,
+    path_segments: Vec<String>,
+) -> Result<Option<String>, String> {
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let base = match parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(Uuid::parse_str(s).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    let leaf = sess.ensure_media_folder(base, &path_segments).map_err(|e| e.to_string())?;
+    Ok(leaf.map(|u| u.to_string()))
+}
+
+#[tauri::command]
+async fn delete_media_node(state: State<'_, AppState>, node_id: String) -> Result<u32, String> {
+    let uuid = Uuid::parse_str(&node_id).map_err(|e| e.to_string())?;
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let n = sess.delete_media_node_recursive(uuid).map_err(|e| e.to_string())?;
+    Ok(n as u32)
 }
 
 #[tauri::command]
@@ -503,6 +559,8 @@ async fn ingest_media_bytes(
     mime_type: String,
     bytes_b64: String,
     album: String,
+    parent_id: Option<String>,
+    micro_thumb_b64: Option<String>,
 ) -> Result<String, String> {
     let bytes = STANDARD
         .decode(bytes_b64.trim())
@@ -511,6 +569,10 @@ async fn ingest_media_bytes(
         "application/octet-stream".to_string()
     } else {
         mime_type
+    };
+    let parent_uuid = match parent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(s) => Some(Uuid::parse_str(s).map_err(|e| e.to_string())?),
+        None => None,
     };
     let mut sess_guard = state.session.lock().await;
     let sess = sess_guard.as_mut().ok_or("Vault is locked")?;
@@ -522,7 +584,7 @@ async fn ingest_media_bytes(
         StorageTier::Hot
     };
     let meta = router
-        .ingest_media(sess, asset_id, &mime, &bytes, None, tier)
+        .ingest_media(sess, asset_id, &mime, &bytes, micro_thumb_b64, tier)
         .await
         .map_err(|e| e.to_string())?;
     let ts = sess.next_timestamp();
@@ -537,7 +599,7 @@ async fn ingest_media_bytes(
         id: asset_id,
         kind,
         name: LwwField::new(name, ts),
-        parent_id: None,
+        parent_id: parent_uuid,
         parent_ts: ts,
         albums: LwwField::new(vec![album], ts),
         media: LwwField::new(Some(meta), ts),
@@ -545,6 +607,51 @@ async fn ingest_media_bytes(
     })
     .map_err(|e| e.to_string())?;
     Ok(asset_id.to_string())
+}
+
+#[tauri::command]
+async fn check_github_update() -> Result<GitHubUpdateDto, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("MeshVault-Desktop/0.2")
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://api.github.com/repos/Knox1986X/MeshVault/releases/tags/preview-latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API HTTP {}", resp.status()));
+    }
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let assets = json["assets"].as_array().cloned().unwrap_or_default();
+    let appimg = assets
+        .iter()
+        .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".AppImage")));
+    Ok(GitHubUpdateDto {
+        current_version: env!("CARGO_PKG_VERSION").to_string(),
+        release_tag: json["tag_name"]
+            .as_str()
+            .unwrap_or("preview-latest")
+            .to_string(),
+        latest_commit: json["target_commitish"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(8)
+            .collect(),
+        release_url: json["html_url"]
+            .as_str()
+            .unwrap_or("https://github.com/Knox1986X/MeshVault/releases/tag/preview-latest")
+            .to_string(),
+        appimage_url: appimg
+            .and_then(|a| a["browser_download_url"].as_str())
+            .map(ToString::to_string),
+        appimage_size: appimg.and_then(|a| a["size"].as_u64()),
+        updated_at: appimg.and_then(|a| a["updated_at"].as_str()).map(ToString::to_string),
+    })
 }
 
 #[tauri::command]
@@ -563,9 +670,7 @@ async fn generate_ssh_key(
 ) -> Result<String, String> {
     let mut guard = state.session.lock().await;
     let sess = guard.as_mut().ok_or("Vault is locked")?;
-    let (_, pubkey) = sess
-        .generate_and_save_ssh_key(title, username)
-        .map_err(|e| e.to_string())?;
+    let (_, pubkey) = sess.generate_and_save_ssh_key(title, username).map_err(|e| e.to_string())?;
     Ok(pubkey)
 }
 
@@ -1080,8 +1185,11 @@ pub fn run() {
             test_passkey_assertion_cmd,
             run_audit,
             list_media,
+            ensure_media_folder,
+            delete_media_node,
             ingest_media_file,
             ingest_media_bytes,
+            check_github_update,
             register_backend,
             sync_mesh,
             backend_health,
