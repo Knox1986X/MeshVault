@@ -63,11 +63,25 @@ pub struct CustomField {
 }
 
 fn default_lww_opt_string() -> LwwField<Option<String>> {
-    LwwField::new(None, HlcTimestamp::zero(0))
+    LwwField::new(
+        None,
+        HlcTimestamp {
+            wall_ms: 0,
+            logical: 0,
+            node_id: 0,
+        },
+    )
 }
 
 fn default_lww_u32() -> LwwField<u32> {
-    LwwField::new(0, HlcTimestamp::zero(0))
+    LwwField::new(
+        0,
+        HlcTimestamp {
+            wall_ms: 0,
+            logical: 0,
+            node_id: 0,
+        },
+    )
 }
 
 /// Password / Secret vault item where every mutable field is an independent CRDT register.

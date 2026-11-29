@@ -247,9 +247,10 @@ class MainActivity : FragmentActivity() {
         if (callingAppInfo.isOriginPopulated() && clientDataHash != null && clientDataHash.size == 32) {
             return "https://$fallbackRpId" to clientDataHash
         }
-        val signers = callingAppInfo.signingInfo.apkContentsSigners
-            ?: callingAppInfo.signingInfo.signingCertificateHistory
-        val certBytes = signers?.firstOrNull()?.toByteArray()
+        val certBytes = (
+            callingAppInfo.signingInfo.apkContentsSigners?.firstOrNull()
+                ?: callingAppInfo.signingInfo.signingCertificateHistory?.firstOrNull()
+            )?.toByteArray()
         val nativeOrigin = if (certBytes != null) {
             val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
             val b64 = Base64.encodeToString(digest, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)

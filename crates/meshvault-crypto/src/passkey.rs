@@ -193,12 +193,16 @@ pub fn create_passkey_registration(
         .map_err(|e| CryptoError::MalformedEnvelope(format!("invalid passkey create JSON: {e}")))?;
 
     if opts.challenge.trim().is_empty() {
-        return Err(CryptoError::MalformedEnvelope("missing WebAuthn challenge".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "missing WebAuthn challenge".into(),
+        ));
     }
     if let Some(cdh) = client_data_hash
         && cdh.len() != 32
     {
-        return Err(CryptoError::MalformedEnvelope("clientDataHash must be 32 bytes".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "clientDataHash must be 32 bytes".into(),
+        ));
     }
 
     if !opts.pub_key_cred_params.is_empty()
@@ -207,7 +211,9 @@ pub fn create_passkey_registration(
             .iter()
             .any(|p| p.cred_type == "public-key" && p.alg == -7)
     {
-        return Err(CryptoError::MalformedEnvelope("RP does not allow ES256 (-7) passkeys".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "RP does not allow ES256 (-7) passkeys".into(),
+        ));
     }
 
     let rp_id = opts
@@ -217,7 +223,9 @@ pub fn create_passkey_registration(
         .unwrap_or_else(|| origin_host(origin))
         .to_ascii_lowercase();
     if rp_id.is_empty() {
-        return Err(CryptoError::MalformedEnvelope("missing rp.id for WebAuthn passkey".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "missing rp.id for WebAuthn passkey".into(),
+        ));
     }
     let rp_name = opts
         .rp
@@ -231,7 +239,7 @@ pub fn create_passkey_registration(
     let signing_key = generate_p256_signing_key()?;
     let mut priv_bytes = Zeroizing::new([0u8; 32]);
     priv_bytes.copy_from_slice(signing_key.to_bytes().as_slice());
-    let private_key_hex = hex::encode(&*priv_bytes);
+    let private_key_hex = hex::encode(*priv_bytes);
 
     let verifying_key = VerifyingKey::from(&signing_key);
     let encoded_pt = verifying_key.to_encoded_point(false);
@@ -317,7 +325,9 @@ pub fn sign_passkey_assertion(
     let opts: RequestOptionsJson = serde_json::from_str(request_json)
         .map_err(|e| CryptoError::MalformedEnvelope(format!("invalid passkey get JSON: {e}")))?;
     if opts.challenge.trim().is_empty() {
-        return Err(CryptoError::MalformedEnvelope("missing WebAuthn challenge".into()));
+        return Err(CryptoError::MalformedEnvelope(
+            "missing WebAuthn challenge".into(),
+        ));
     }
 
     if let Some(req_rp_id) = opts.rp_id.as_deref().filter(|s| !s.trim().is_empty())
@@ -353,7 +363,9 @@ pub fn sign_passkey_assertion(
     let cd_hash: [u8; 32] = match client_data_hash {
         Some(h) => {
             if h.len() != 32 {
-                return Err(CryptoError::MalformedEnvelope("clientDataHash must be 32 bytes".into()));
+                return Err(CryptoError::MalformedEnvelope(
+                    "clientDataHash must be 32 bytes".into(),
+                ));
             }
             let mut arr = [0u8; 32];
             arr.copy_from_slice(h);

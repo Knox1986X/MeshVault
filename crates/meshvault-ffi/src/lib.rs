@@ -883,8 +883,9 @@ impl MeshVaultHandle {
     ) -> Result<FfiPasskeyCreateResult, FfiError> {
         let excluded = extract_excluded_credential_ids(&request_json)
             .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
-        let created = create_passkey_registration(&request_json, &origin, client_data_hash.as_deref())
-            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+        let created =
+            create_passkey_registration(&request_json, &origin, client_data_hash.as_deref())
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
 
         self.runtime.block_on(async {
             let mut guard = self.session.lock().await;
@@ -930,7 +931,10 @@ impl MeshVaultHandle {
             entry.passkey_private_key_hex = LwwField::new(Some(created.private_key_hex), ts);
             entry.passkey_sign_count = LwwField::new(0, ts);
             entry.notes = LwwField::new(
-                format!("WebAuthn ES256 Passkey (SPKI: {})", created.public_key_spki_b64u),
+                format!(
+                    "WebAuthn ES256 Passkey (SPKI: {})",
+                    created.public_key_spki_b64u
+                ),
                 ts,
             );
 
@@ -966,13 +970,14 @@ impl MeshVaultHandle {
                 })?
                 .clone();
 
-            let rp_id = existing
-                .passkey_rp_id
-                .value
-                .as_deref()
-                .ok_or_else(|| FfiError::InvalidInput {
-                    msg: "Passkey missing RP ID".into(),
-                })?;
+            let rp_id =
+                existing
+                    .passkey_rp_id
+                    .value
+                    .as_deref()
+                    .ok_or_else(|| FfiError::InvalidInput {
+                        msg: "Passkey missing RP ID".into(),
+                    })?;
             let cred_id = existing
                 .passkey_credential_id
                 .value
@@ -1047,13 +1052,19 @@ mod tests {
         let reg_json: serde_json::Value =
             serde_json::from_str(&reg.registration_response_json).unwrap();
         let cred_id = reg_json["id"].as_str().unwrap().to_string();
-        let spki = reg_json["response"]["publicKey"].as_str().unwrap().to_string();
+        let spki = reg_json["response"]["publicKey"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let secrets = handle.list_secrets().unwrap();
         assert_eq!(secrets.len(), 1);
         assert_eq!(secrets[0].kind, "Passkey");
         assert_eq!(secrets[0].passkey_rp_id.as_deref(), Some("example.org"));
-        assert_eq!(secrets[0].passkey_credential_id.as_deref(), Some(cred_id.as_str()));
+        assert_eq!(
+            secrets[0].passkey_credential_id.as_deref(),
+            Some(cred_id.as_str())
+        );
 
         // Duplicate exclusion check
         let dup_req = serde_json::json!({
