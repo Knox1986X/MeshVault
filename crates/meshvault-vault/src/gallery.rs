@@ -338,9 +338,13 @@ mod tests {
     fn nested_folder_inherits_first_photo_cover_and_deletes_recursively() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("gallery.db");
-        let (mut sess, _) =
-            VaultSession::create(&db, b"Master!Gallery9", "Pixel-9", Argon2Params::fast_test())
-                .unwrap();
+        let (mut sess, _) = VaultSession::create(
+            &db,
+            b"Master!Gallery9",
+            "Pixel-9",
+            Argon2Params::fast_test(),
+        )
+        .unwrap();
 
         let created_dir = sess.ensure_media_folder(None, &["Trip".into(), "Day1".into()]);
         let root_folder = created_dir.unwrap().unwrap();
