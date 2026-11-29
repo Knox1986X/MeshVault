@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MeshVault Extension</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="hdr">
+        <div class="brand">
+          <div class="mark">MV</div>
+          <div>
+            <div class="title">MeshVault</div>
+            <div id="statusLine" class="sub">Checking native host...</div>
+          </div>
+        </div>
+        <button id="lockBtn" class="btn small" title="Lock Vault" style="display: none">Lock</button>
+      </header>
+
+      <section id="extIdBar" class="card id-bar">
+        <div class="id-label">Extension ID: <code id="extIdText">...</code></div>
+        <button id="copyExtIdBtn" class="btn small">Copy ID</button>
+      </section>
+
+      <section id="errorCard" class="card err" style="display: none"></section>
+
+      <section class="card">
+        <div class="toggle-row">
+          <label for="passkeyToggle">WebAuthn Passkeys (ES256)</label>
+          <input type="checkbox" id="passkeyToggle" checked />
+        </div>
+        <div class="toggle-row">
+          <label for="pillToggle">Inline Autofill Pill</label>
+          <input type="checkbox" id="pillToggle" checked />
+        </div>
+      </section>
+
+      <section id="matchesSection" class="card">
+        <div class="sec-head">
+          <span id="siteLabel">Current Site</span>
+          <button id="genPwBtn" class="btn small">Gen 24ch Pass</button>
+        </div>
+        <div id="genPwBox" class="mono gen-box" style="display: none"></div>
+        <div id="matchesList" class="list"></div>
+        <div id="passkeysList" class="list"></div>
+      </section>
+
+      <section class="card">
+        <div class="sec-head">
+          <span>Save Login for Page</span>
+          <button id="readFormBtn" class="btn small">Read Form</button>
+        </div>
+        <form id="saveForm" class="save-form">
+          <input id="saveTitle" placeholder="Title (e.g. GitHub)" required />
+          <input id="saveUser" placeholder="Username / Email" required />
+          <input id="savePass" type="password" placeholder="Password" required />
+          <button class="btn primary" type="submit">Save to Encrypted Vault</button>
+        </form>
+      </section>
+
+      <div id="toast" class="toast" style="display: none"></div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

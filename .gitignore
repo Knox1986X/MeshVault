@@ -1,0 +1,35 @@
+# Build artifacts
+/target/
+**/target/
+/dist-linux/
+/dist-android/
+/apps/desktop/dist/
+/apps/desktop/node_modules/
+/apps/desktop/src-tauri/target/
+/apps/android/.gradle/
+/apps/android/build/
+/apps/android/app/build/
+/apps/android/app/src/main/jniLibs/
+/apps/android/app/src/main/java/ai/meshvault/ffi/
+/apps/android/app/src/main/java/uniffi/
+/apps/android/local.properties
+
+# Python test tooling
+/.venv/
+__pycache__/
+*.pyc
+
+# OS / IDE / Secrets
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+*.env
+*.keystore
+*.jks
+*.p12
+*.mvvault
+*.db
+*.db-shm
+*.db-wal

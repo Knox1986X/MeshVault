@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MeshVault
+Comment=Zero-Knowledge Password Manager, Encrypted Gallery & Multi-Cloud Mesh
+Exec=meshvault-desktop
+Terminal=false
+Type=Application
+Categories=Utility;Security;
+Keywords=password;cryptomator;bitwarden;vault;encryption;fuse;
+StartupWMClass=meshvault-desktop

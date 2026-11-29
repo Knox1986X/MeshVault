@@ -1,0 +1,124 @@
+name: Android (Kotlin Compose + UniFFI) CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  android-ffi-and-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust FFI + generate UniFFI Kotlin bindings
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
+            if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
+              export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
+            else
+              sdkmanager "ndk;27.2.12479018"
+              export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+              export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
+            fi
+          fi
+          bash apps/android/scripts/build-rust-ffi.sh
+      - name: Restore or Prepare Persistent Release Signing Keystore
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.meshvault-signing
+          key: meshvault-android-preview-keystore-v1
+      - name: Run JVM Unit Tests & Build Signed Installable Android APKs
+        working-directory: apps/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          SIGN_DIR="/home/runner/.meshvault-signing"
+          mkdir -p "$SIGN_DIR"
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/meshvault-release.p12
+            export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-release.p12
+            export MESHVAULT_KEYSTORE_PASS="${ANDROID_KEYSTORE_PASS}"
+            export MESHVAULT_KEY_ALIAS="${ANDROID_KEY_ALIAS:-meshvault}"
+            export MESHVAULT_KEY_PASS="${ANDROID_KEY_PASS:-${ANDROID_KEYSTORE_PASS}}"
+          else
+            if [ ! -f "$SIGN_DIR/preview.p12" ] || [ ! -f "$SIGN_DIR/pass.txt" ]; then
+              openssl rand -hex 24 > "$SIGN_DIR/pass.txt"
+              PASS=$(cat "$SIGN_DIR/pass.txt")
+              rm -f "$SIGN_DIR/preview.p12"
+              keytool -genkeypair -v \
+                -keystore "$SIGN_DIR/preview.p12" \
+                -storetype PKCS12 \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 3650 \
+                -alias meshvault \
+                -storepass "$PASS" \
+                -keypass "$PASS" \
+                -dname "CN=MeshVault Preview, O=MeshVault"
+            fi
+            PASS=$(cat "$SIGN_DIR/pass.txt")
+            export MESHVAULT_KEYSTORE_PATH="$SIGN_DIR/preview.p12"
+            export MESHVAULT_KEYSTORE_PASS="$PASS"
+            export MESHVAULT_KEY_ALIAS=meshvault
+            export MESHVAULT_KEY_PASS="$PASS"
+          fi
+
+          GIT_SHORT=$(printf '%s' "${GITHUB_SHA}" | cut -c1-8)
+          BUILD_MS=$(date +%s000)
+
+          if ! gradle testDebugUnitTest assembleDebug assembleRelease \
+            -PmeshvaultGitSha="$GIT_SHORT" \
+            -PmeshvaultBuildTimeMs="$BUILD_MS" \
+            --no-daemon --stacktrace > /tmp/gradle-build.log 2>&1; then
+            tail -n 50 /tmp/gradle-build.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          tail -n 30 /tmp/gradle-build.log
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist-android"
+          cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-release-preview.apk"
+          (cd "${GITHUB_WORKSPACE}/dist-android" && sha256sum *.apk > SHA256SUMS-android.txt)
+          ls -lh "${GITHUB_WORKSPACE}/dist-android/"
+      - name: Upload Android APKs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshvault-android-apks
+          path: dist-android/
+          if-no-files-found: error
+      - name: Publish Android APKs to GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view preview-latest >/dev/null 2>&1; then
+            gh release create preview-latest \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "MeshVault Preview Builds (AppImage + APK + Browser Extension)" \
+              --notes "Automated zero-knowledge builds from CI (Linux AppImage, CLI, Chromium/Firefox MV3 extensions, and Android APK)." || sleep 3
+          fi
+          gh release upload preview-latest dist-android/* --clobber
+          gh release edit preview-latest --target "$GITHUB_SHA" || true

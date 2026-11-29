@@ -1,0 +1,14 @@
+[Unit]
+Description=MeshVault FUSE3 Encrypted Drive Mount (Optional)
+After=graphical-session.target
+
+[Service]
+Type=simple
+# Set MESHVAULT_DB and MESHVAULT_PASSWORD via systemd user environment / keyctl
+ExecStart=/usr/bin/meshvault --db %h/.local/share/meshvault/meshvault.db mount --password "${MESHVAULT_PASSWORD}" %h/MeshVault
+ExecStop=/usr/bin/fusermount3 -u %h/MeshVault
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

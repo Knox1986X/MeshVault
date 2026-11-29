@@ -1,0 +1,90 @@
+name: Desktop (Tauri v2 / CachyOS) CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop-ui-and-tauri:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Tauri v2, AppImage & FUSE3 Linux deps
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y --fix-missing \
+              libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+              libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip && break
+            sleep 5
+          done
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test Browser Extension MV3 manifests & WebAuthn codec
+        run: node --test apps/browser-extension/test/extension.test.mjs
+      - name: Frontend typecheck, unit tests, and build
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Check Tauri Rust backend
+        run: cargo check -p meshvault-desktop
+      - name: Build CLI + Tauri Desktop .AppImage + Browser Extension Bundles
+        env:
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          cargo build --release --locked -p meshvault-cli
+          (cd apps/desktop && npx tauri build --bundles appimage)
+
+          mkdir -p dist-linux
+          cp target/release/meshvault dist-linux/meshvault-linux-x86_64
+          chmod +x dist-linux/meshvault-linux-x86_64
+
+          APPIMG=$(find target apps/desktop -type f -name "*.AppImage" | head -n 1)
+          test -n "$APPIMG"
+          cp "$APPIMG" dist-linux/MeshVault-linux-x86_64.AppImage
+          chmod +x dist-linux/MeshVault-linux-x86_64.AppImage
+
+          mkdir -p /tmp/ext-chrome /tmp/ext-firefox
+          cp -r apps/browser-extension/. /tmp/ext-chrome/
+          rm -rf /tmp/ext-chrome/test /tmp/ext-chrome/manifest.firefox.json
+          (cd /tmp/ext-chrome && zip -r "${GITHUB_WORKSPACE}/dist-linux/meshvault-browser-extension-chromium.zip" .)
+
+          cp -r apps/browser-extension/. /tmp/ext-firefox/
+          mv /tmp/ext-firefox/manifest.firefox.json /tmp/ext-firefox/manifest.json
+          rm -rf /tmp/ext-firefox/test
+          (cd /tmp/ext-firefox && zip -r "${GITHUB_WORKSPACE}/dist-linux/meshvault-browser-extension-firefox.zip" .)
+
+          (cd dist-linux && sha256sum MeshVault-linux-x86_64.AppImage meshvault-linux-x86_64 meshvault-browser-extension-*.zip > SHA256SUMS-linux.txt)
+          ls -lh dist-linux/
+      - name: Upload Linux AppImage, CLI & Browser Extensions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshvault-linux-cachyos-bundle
+          path: dist-linux/
+          if-no-files-found: error
+      - name: Publish Linux AppImage & Browser Extensions to GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view preview-latest >/dev/null 2>&1; then
+            gh release create preview-latest \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "MeshVault Preview Builds (AppImage + APK + Browser Extension)" \
+              --notes "Automated zero-knowledge builds from CI (Linux AppImage, CLI, Chromium/Firefox MV3 extensions, and Android APK)." || sleep 3
+          fi
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/preview-latest" -f "sha=${GITHUB_SHA}" -F force=true || true
+          gh release upload preview-latest dist-linux/* --clobber
