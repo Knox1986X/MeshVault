@@ -30,7 +30,7 @@ pub struct GalleryNodeSummary {
 }
 
 fn sanitize_segment(raw: &str) -> Option<String> {
-    let clean = raw.trim().replace('/', "_").replace('\\', "_");
+    let clean = raw.trim().replace(['/', '\\'], "_");
     if clean.is_empty() || clean == "." || clean == ".." {
         None
     } else {
