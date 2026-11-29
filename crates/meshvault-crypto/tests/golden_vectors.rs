@@ -138,7 +138,7 @@ fn golden_vectors_match_byte_for_byte() {
 
     let asset_id: [u8; 16] = decode_arr(&v.hkdf_subkeys.asset_id_hex);
     let file_key = subkeys.derive_file_key(&asset_id).unwrap();
-    assert_eq!(hex::encode(&*file_key), v.hkdf_subkeys.file_key_hex);
+    assert_eq!(hex::encode(*file_key), v.hkdf_subkeys.file_key_hex);
 
     // 3. MVCH Chunk Envelope
     let pt = v.chunk_envelope.plaintext_utf8.as_bytes();
@@ -147,6 +147,7 @@ fn golden_vectors_match_byte_for_byte() {
 
     let chunk_nonce: [u8; 24] = decode_arr(&v.chunk_envelope.nonce_hex);
     let sealed_chunk = seal_chunk_with_nonce(&file_key, &vault_id, &cid, pt, &chunk_nonce, 0).unwrap();
+    assert_eq!(sealed_chunk.len(), v.chunk_envelope.padded_total_len);
     assert_eq!(hex::encode(&sealed_chunk), v.chunk_envelope.envelope_hex);
 
     let (flags, opened_pt) = open_chunk(&file_key, &vault_id, &cid, &sealed_chunk).unwrap();
