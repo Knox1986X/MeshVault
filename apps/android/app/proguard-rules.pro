@@ -1,0 +1,3 @@
+-keep class com.sun.jna.** { *; }
+-keep class uniffi.meshvault_ffi.** { *; }
+-keepclassmembers class * implements com.sun.jna.Structure { *; }

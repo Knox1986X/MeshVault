@@ -1,0 +1,500 @@
+import { invoke } from "@tauri-apps/api/core";
+import { estimateEntropyBits, generateTotpBase32 } from "../crypto/clientHelpers";
+import type {
+  AuditFinding,
+  BackendHealth,
+  MediaDto,
+  P2pPairingInfoDto,
+  P2pSyncReportDto,
+  SecretDto,
+  SyncReport,
+  UpsertLoginReq,
+  VaultAuditReport,
+  VaultStatusDto,
+} from "../types/vault";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+interface DemoSecretRecord {
+  id: string;
+  kind: string;
+  title: string;
+  username: string;
+  password: string;
+  uris: string[];
+  totp_secret: string | null;
+  notes: string;
+  tags: string[];
+  favorite: boolean;
+  updated_at_ms: number;
+}
+
+function makeThumbSvg(label: string, c1: string, c2: string): string {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='220' viewBox='0 0 320 220'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='${c1}'/><stop offset='100%' stop-color='${c2}'/></linearGradient></defs><rect width='320' height='220' rx='14' fill='url(#g)'/><circle cx='248' cy='62' r='36' fill='rgba(255,255,255,0.14)'/><path d='M0 175 L92 108 L170 156 L236 96 L320 165 L320 220 L0 220 Z' fill='rgba(9,13,22,0.52)'/><text x='18' y='202' fill='rgba(255,255,255,0.88)' font-family='monospace' font-size='13'>${label}</text></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+
+class BrowserPreviewState {
+  unlocked = false;
+  vaultId = "7b9c1f2e-3a4b-5c6d-8e9f-0a1b2c3d4e5f";
+  deviceName = "CachyOS-Workstation";
+  masterPassword = "demo";
+  secrets: DemoSecretRecord[] = [
+    {
+      id: "e1a2b3c4-1111-4444-8888-000000000001",
+      kind: "Login",
+      title: "GitHub — Knox1986X",
+      username: "knox@meshvault.dev",
+      password: "K9#mP!vR8xLq2@zW7nB4cX",
+      uris: ["https://github.com"],
+      totp_secret: "JBSWY3DPEHPK3PXP",
+      notes: "Hardware FIDO2 + TOTP backup; SSH Ed25519 agent linked",
+      tags: ["dev", "2fa"],
+      favorite: true,
+      updated_at_ms: Date.now() - 180_000,
+    },
+    {
+      id: "e1a2b3c4-1111-4444-8888-000000000002",
+      kind: "Login",
+      title: "Proton Mail",
+      username: "knox1986x@proton.me",
+      password: "V7$tQ9!nM3@pZ6kL2#wR8b",
+      uris: ["https://account.proton.me"],
+      totp_secret: "GEZDGNBVGY3TQOJQ",
+      notes: "Recovery phrase stored in cold pack",
+      tags: ["email", "2fa"],
+      favorite: true,
+      updated_at_ms: Date.now() - 720_000,
+    },
+    {
+      id: "e1a2b3c4-1111-4444-8888-000000000003",
+      kind: "SshKey",
+      title: "CachyOS Production Homelab",
+      username: "root@10.8.0.1",
+      password: "ssh-ed25519-in-memory-key",
+      uris: ["ssh://homelab.local:22"],
+      totp_secret: null,
+      notes: "Served directly via SSH_AUTH_SOCK without ~/.ssh plaintext key",
+      tags: ["ssh", "linux"],
+      favorite: false,
+      updated_at_ms: Date.now() - 3_600_000,
+    },
+    {
+      id: "e1a2b3c4-1111-4444-8888-000000000004",
+      kind: "Login",
+      title: "Legacy Router Admin",
+      username: "admin",
+      password: "password1234",
+      uris: ["http://192.168.1.1"],
+      totp_secret: null,
+      notes: "Flagged by offline auditor for weak password + HTTP URI",
+      tags: ["network"],
+      favorite: false,
+      updated_at_ms: Date.now() - 8_600_000,
+    },
+  ];
+
+  media: MediaDto[] = [
+    {
+      id: "a1000000-0000-4000-8000-000000000001",
+      name: "IMG_20261128_Frankfurt_Night.heic",
+      kind: "Photo",
+      mime_type: "image/heic",
+      total_bytes: 8_420_112,
+      chunk_count: 9,
+      micro_thumb_b64: makeThumbSvg("HEIC • 9 FastCDC chunks", "#0f766e", "#1d4ed8"),
+      albums: ["Camera Roll", "Frankfurt"],
+      stream_url: "",
+      tier: "Hot",
+      dedup_saved_bytes: 1_120_000,
+    },
+    {
+      id: "a1000000-0000-4000-8000-000000000002",
+      name: "VID_4K60_Alps_Drone.mp4",
+      kind: "Video",
+      mime_type: "video/mp4",
+      total_bytes: 1_840_220_000,
+      chunk_count: 1756,
+      micro_thumb_b64: makeThumbSvg("4K60 MP4 • Seekable 1 MiB MVCH", "#1e1b4b", "#0e7490"),
+      albums: ["Trips", "4K Video"],
+      stream_url: "",
+      tier: "Cold",
+      dedup_saved_bytes: 42_600_000,
+    },
+    {
+      id: "a1000000-0000-4000-8000-000000000003",
+      name: "CachyOS_Btrfs_Recovery_Key.pdf",
+      kind: "Document",
+      mime_type: "application/pdf",
+      total_bytes: 620_400,
+      chunk_count: 1,
+      micro_thumb_b64: makeThumbSvg("PDF • MVPK Padded Pack", "#312e81", "#065f46"),
+      albums: ["Documents"],
+      stream_url: "",
+      tier: "Hot",
+      dedup_saved_bytes: 0,
+    },
+    {
+      id: "a1000000-0000-4000-8000-000000000004",
+      name: "Android_Pixel_Raw_0442.dng",
+      kind: "Photo",
+      mime_type: "image/x-adobe-dng",
+      total_bytes: 34_112_800,
+      chunk_count: 33,
+      micro_thumb_b64: makeThumbSvg("RAW DNG • EXIF Encrypted", "#064e3b", "#0369a1"),
+      albums: ["Camera Roll"],
+      stream_url: "",
+      tier: "Cold",
+      dedup_saved_bytes: 0,
+    },
+  ];
+
+  backends: BackendHealth[] = [
+    {
+      backend_id: "gdrive_primary",
+      provider: "GoogleDrive",
+      ok: true,
+      latency_ms: 48,
+      free_bytes: 12_400_000_000,
+      message: "OAuth2 PKCE + appDataFolder • Hot Snapshots & Thumbs",
+      tier: "Hot",
+    },
+    {
+      backend_id: "dropbox_mirror",
+      provider: "Dropbox",
+      ok: true,
+      latency_ms: 61,
+      free_bytes: 45_000_000_000,
+      message: "API v2 Range Streaming • Hot Mirror + Cold Quorum",
+      tier: "Hot + Cold",
+    },
+    {
+      backend_id: "terabox_cold",
+      provider: "TeraBox",
+      ok: true,
+      latency_ms: 112,
+      free_bytes: 940_000_000_000,
+      message: "WebDAV Bridge • Cold 4K Media Offload (1 TB pool)",
+      tier: "Cold",
+    },
+    {
+      backend_id: "cachyos_local_nas",
+      provider: "LocalFs",
+      ok: true,
+      latency_ms: 2,
+      free_bytes: 1_800_000_000_000,
+      message: "Atomic fsync mirror at ~/Sync/MeshVault",
+      tier: "Hot + Cold",
+    },
+  ];
+}
+
+const preview = new BrowserPreviewState();
+
+export const vaultBridge = {
+  async status(): Promise<VaultStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke<VaultStatusDto>("vault_status");
+    }
+    return {
+      unlocked: preview.unlocked,
+      vault_id: preview.unlocked ? preview.vaultId : null,
+      device_name: preview.unlocked ? preview.deviceName : null,
+      secret_count: preview.unlocked ? preview.secrets.length : 0,
+      media_count: preview.unlocked ? preview.media.length : 0,
+      backends: preview.backends.map((b) => b.backend_id),
+    };
+  },
+
+  async createVault(masterPassword: string, deviceName: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("create_vault", { masterPassword, deviceName });
+    }
+    preview.masterPassword = masterPassword;
+    preview.deviceName = deviceName;
+    preview.unlocked = true;
+    return "MV1-7X9KP-Q4M2N-W8R5T-J3V6Z-L9H2D-C4B7F-G5Y8P-A2S9E-K6U3M-X8W4Q-92R";
+  },
+
+  async unlockVault(masterPassword: string): Promise<VaultStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke<VaultStatusDto>("unlock_vault", { masterPassword });
+    }
+    if (!masterPassword.trim()) {
+      throw new Error("Master password cannot be empty");
+    }
+    preview.unlocked = true;
+    return this.status();
+  },
+
+  async lockVault(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("lock_vault");
+    }
+    preview.unlocked = false;
+  },
+
+  async listSecrets(): Promise<SecretDto[]> {
+    if (isTauriRuntime()) {
+      return invoke<SecretDto[]>("list_secrets");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    return Promise.all(
+      preview.secrets.map(async (s) => {
+        const totp = s.totp_secret ? await generateTotpBase32(s.totp_secret, now) : null;
+        return {
+          id: s.id,
+          kind: s.kind,
+          title: s.title,
+          username: s.username,
+          has_password: Boolean(s.password),
+          uris: s.uris,
+          has_totp: Boolean(s.totp_secret),
+          totp_code: totp?.code ?? null,
+          totp_remaining: totp?.remaining ?? null,
+          notes: s.notes,
+          tags: s.tags,
+          favorite: s.favorite,
+          updated_at_ms: s.updated_at_ms,
+        };
+      })
+    );
+  },
+
+  async revealPassword(entryId: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("reveal_password", { entryId });
+    }
+    const found = preview.secrets.find((s) => s.id === entryId);
+    return found?.password ?? "";
+  },
+
+  async copySecretWithAutoClear(entryId: string, clearAfterSecs = 25): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("copy_secret_wayland", { entryId, clearAfterSecs });
+    }
+    const pw = await this.revealPassword(entryId);
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(pw);
+    }
+  },
+
+  async upsertLogin(req: UpsertLoginReq): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("upsert_login", { req });
+    }
+    const id = req.id ?? crypto.randomUUID();
+    const rec: DemoSecretRecord = {
+      id,
+      kind: req.kind ?? "Login",
+      title: req.title,
+      username: req.username,
+      password: req.password,
+      uris: req.uri ? [req.uri] : [],
+      totp_secret: req.totp_secret,
+      notes: req.notes,
+      tags: req.tags,
+      favorite: req.favorite,
+      updated_at_ms: Date.now(),
+    };
+    const idx = preview.secrets.findIndex((s) => s.id === id);
+    if (idx >= 0) {
+      preview.secrets[idx] = rec;
+    } else {
+      preview.secrets.unshift(rec);
+    }
+    return id;
+  },
+
+  async runAudit(): Promise<VaultAuditReport> {
+    if (isTauriRuntime()) {
+      return invoke<VaultAuditReport>("run_audit");
+    }
+    const logins = preview.secrets.filter((s) => s.kind === "Login");
+    const findings: AuditFinding[] = [];
+    let sumEntropy = 0;
+    let weak = 0;
+    let missingTotp = 0;
+    let insecureUri = 0;
+    const pwMap = new Map<string, DemoSecretRecord[]>();
+
+    for (const s of logins) {
+      const bits = estimateEntropyBits(s.password);
+      sumEntropy += bits;
+      if (bits < 45) {
+        weak++;
+        findings.push({
+          entry_id: s.id,
+          title: s.title,
+          severity: "Critical",
+          code: "WEAK_PASSWORD",
+          message: `Estimated entropy ${bits} bits (< 45 bits threshold)`,
+        });
+      }
+      if (!s.totp_secret) {
+        missingTotp++;
+        findings.push({
+          entry_id: s.id,
+          title: s.title,
+          severity: "Info",
+          code: "NO_TOTP",
+          message: "No 2FA/TOTP authenticator configured",
+        });
+      }
+      for (const uri of s.uris) {
+        if (uri.toLowerCase().startsWith("http://")) {
+          insecureUri++;
+          findings.push({
+            entry_id: s.id,
+            title: s.title,
+            severity: "Warning",
+            code: "INSECURE_HTTP_URI",
+            message: `Cleartext HTTP URI detected: ${uri}`,
+          });
+        }
+      }
+      const grp = pwMap.get(s.password) ?? [];
+      grp.push(s);
+      pwMap.set(s.password, grp);
+    }
+
+    let reused = 0;
+    for (const grp of pwMap.values()) {
+      if (grp.length > 1) {
+        reused++;
+        for (const s of grp) {
+          findings.push({
+            entry_id: s.id,
+            title: s.title,
+            severity: "Critical",
+            code: "REUSED_PASSWORD",
+            message: `Password shared across ${grp.length} accounts`,
+          });
+        }
+      }
+    }
+
+    const penalty = weak * 15 + reused * 18 + insecureUri * 6 + missingTotp * 2;
+    return {
+      total_logins: logins.length,
+      average_entropy_bits: logins.length ? sumEntropy / logins.length : 0,
+      reused_groups: reused,
+      weak_count: weak,
+      missing_totp_count: missingTotp,
+      insecure_uri_count: insecureUri,
+      score: Math.max(0, Math.min(100, 100 - penalty)),
+      findings,
+    };
+  },
+
+  async listMedia(): Promise<MediaDto[]> {
+    if (isTauriRuntime()) {
+      return invoke<MediaDto[]>("list_media");
+    }
+    return preview.media;
+  },
+
+  async backendHealth(): Promise<BackendHealth[]> {
+    if (isTauriRuntime()) {
+      return invoke<BackendHealth[]>("backend_health");
+    }
+    return preview.backends;
+  },
+
+  async syncMesh(): Promise<SyncReport> {
+    if (isTauriRuntime()) {
+      return invoke<SyncReport>("sync_mesh");
+    }
+    return {
+      uploaded_snapshots: 1,
+      applied_remote_snapshots: 1,
+      merged_ops: 3,
+      backend_errors: [],
+    };
+  },
+
+  async addPreviewBackend(provider: BackendHealth["provider"], id: string, note: string) {
+    if (isTauriRuntime()) {
+      // Handled via register_backend form in native mode
+      return;
+    }
+    preview.backends.push({
+      backend_id: id,
+      provider,
+      ok: true,
+      latency_ms: 42,
+      free_bytes: 50_000_000_000,
+      message: note,
+      tier: provider === "TeraBox" ? "Cold" : "Hot + Cold",
+    });
+  },
+
+  async rotateMasterPassword(newPassword: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("rotate_master_password", { newPassword });
+    }
+    preview.masterPassword = newPassword;
+  },
+
+  async p2pPairingInfo(advertiseIp = "192.168.1.50"): Promise<P2pPairingInfoDto> {
+    if (isTauriRuntime()) {
+      return invoke<P2pPairingInfoDto>("p2p_pairing_info", { advertiseIp });
+    }
+    const vk = "c1".repeat(32);
+    return {
+      vault_id: preview.vaultId,
+      device_id: "cachyos-desktop-01",
+      device_name: preview.deviceName,
+      verifying_key_hex: vk,
+      pairing_uri: `mvpair://v1?vault=${preview.vaultId}&dev=cachyos-desktop-01&name=${encodeURIComponent(preview.deviceName)}&vk=${vk}&ep=${advertiseIp}:47890`,
+      listening_port: 47890,
+    };
+  },
+
+  async startP2pListener(port = 47890): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke<number>("start_p2p_listener_cmd", { port });
+    }
+    return port;
+  },
+
+  async stopP2pListener(): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("stop_p2p_listener_cmd");
+    }
+  },
+
+  async computeP2pSas(peerVerifyingKeyHex: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("compute_p2p_sas_cmd", { peerVerifyingKeyHex });
+    }
+    const info = await this.p2pPairingInfo();
+    const a = info.verifying_key_hex.toLowerCase();
+    const b = peerVerifyingKeyHex.toLowerCase();
+    const [first, second] = a <= b ? [a, b] : [b, a];
+    const msg = new TextEncoder().encode(`MVP2P-SAS-V1:${info.vault_id.toLowerCase()}:${first}:${second}`);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", msg));
+    const num = ((digest[0] & 0x7f) << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3];
+    const six = String(num % 1_000_000).padStart(6, "0");
+    return `${six.slice(0, 3)} ${six.slice(3)}`;
+  },
+
+  async enrollAndSyncP2pPeer(req: {
+    deviceId: string;
+    deviceName: string;
+    verifyingKeyHex: string;
+    host: string;
+    port: number;
+  }): Promise<P2pSyncReportDto> {
+    if (isTauriRuntime()) {
+      return invoke<P2pSyncReportDto>("enroll_and_sync_p2p_peer", req);
+    }
+    return {
+      sent_snapshots: 2,
+      applied_remote_snapshots: 1,
+      transferred_chunks: 4,
+    };
+  },
+};

@@ -1,0 +1,28 @@
+[package]
+name = "meshvault-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pluggable multi-cloud mesh storage backends (Google Drive, Dropbox, WebDAV, S3, TeraBox, LocalFS) and seekable streaming router"
+
+[dependencies]
+async-trait.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+hex.workspace = true
+hmac.workspace = true
+meshvault-crypto = { path = "../meshvault-crypto" }
+meshvault-vault = { path = "../meshvault-vault" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3.16.0"

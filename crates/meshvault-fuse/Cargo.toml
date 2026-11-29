@@ -1,0 +1,17 @@
+[package]
+name = "meshvault-fuse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux FUSE3 encrypted virtual drive for CachyOS powered by MeshVault"
+
+[dependencies]
+meshvault-sync = { path = "../meshvault-sync" }
+meshvault-vault = { path = "../meshvault-vault" }
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser.workspace = true

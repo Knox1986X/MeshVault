@@ -1,0 +1,29 @@
+[package]
+name = "meshvault-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MeshVault CLI & CachyOS daemon (FUSE mount, Wayland wl-copy auto-clear, offline audit, multi-cloud sync)"
+
+[[bin]]
+name = "meshvault"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+hex.workspace = true
+meshvault-crypto = { path = "../meshvault-crypto" }
+meshvault-fuse = { path = "../meshvault-fuse" }
+meshvault-sync = { path = "../meshvault-sync" }
+meshvault-vault = { path = "../meshvault-vault" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true
+zeroize.workspace = true

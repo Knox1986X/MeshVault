@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MeshVault</string>
+    <string name="autofill_service_label">MeshVault Zero-Knowledge Autofill</string>
+    <string name="passkey_service_label">MeshVault Passkey &amp; Password Provider</string>
+</resources>

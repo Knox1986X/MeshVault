@@ -1,0 +1,33 @@
+name: Rust Core & Crypto Spec CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+jobs:
+  verify-spec-vectors:
+    name: Python Reference Spec Verifier
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install argon2-cffi cryptography pynacl blake3
+      - run: python tools/verify_spec.py
+
+  rust-workspace:
+    name: Cargo fmt, clippy & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux FUSE3 headers
+        run: sudo apt-get update && sudo apt-get install -y libfuse3-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all-targets
+      - run: cargo fmt --all --check

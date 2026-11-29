@@ -1,0 +1,27 @@
+[package]
+name = "meshvault-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MeshVault Desktop App (Tauri v2) for CachyOS / Linux"
+
+[lib]
+name = "meshvault_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+hex.workspace = true
+meshvault-crypto = { path = "../../crates/meshvault-crypto" }
+meshvault-sync = { path = "../../crates/meshvault-sync" }
+meshvault-vault = { path = "../../crates/meshvault-vault" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tokio.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true
+zeroize.workspace = true

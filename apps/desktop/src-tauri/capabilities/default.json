@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Hardened least-privilege capability for MeshVault WebView",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

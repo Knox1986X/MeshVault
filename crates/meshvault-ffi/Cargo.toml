@@ -1,0 +1,31 @@
+[package]
+name = "meshvault-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "UniFFI bindings exposing MeshVault Rust core to Android Kotlin/Compose"
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+name = "meshvault_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+hex.workspace = true
+meshvault-crypto = { path = "../meshvault-crypto" }
+meshvault-sync = { path = "../meshvault-sync" }
+meshvault-vault = { path = "../meshvault-vault" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi.workspace = true
+uuid.workspace = true
