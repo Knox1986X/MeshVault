@@ -229,7 +229,8 @@ pub fn create_passkey_registration(
     let cred_id_b64u = URL_SAFE_NO_PAD.encode(cred_id);
 
     let signing_key = generate_p256_signing_key()?;
-    let priv_bytes = Zeroizing::new(signing_key.to_bytes());
+    let mut priv_bytes = Zeroizing::new([0u8; 32]);
+    priv_bytes.copy_from_slice(signing_key.to_bytes().as_slice());
     let private_key_hex = hex::encode(&*priv_bytes);
 
     let verifying_key = VerifyingKey::from(&signing_key);

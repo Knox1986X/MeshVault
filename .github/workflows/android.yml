@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   android-ffi-and-apk:
@@ -29,7 +30,9 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build Rust FFI + generate UniFFI Kotlin bindings
+        shell: bash
         run: |
+          set -o pipefail
           if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
             if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
               export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
@@ -39,7 +42,33 @@ jobs:
               export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
             fi
           fi
-          bash apps/android/scripts/build-rust-ffi.sh
+          bash apps/android/scripts/build-rust-ffi.sh 2>&1 | tee /tmp/ci.log
       - name: Run JVM Unit Tests & Build Android Debug APK
         working-directory: apps/android
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee -a /tmp/ci.log
+      - name: Publish failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          log = open("/tmp/ci.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci.log") else "No log"
+          payload = json.dumps({
+              "name": "ci-diag-android",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "neutral",
+              "output": {"title": "Android CI Log", "summary": "Captured failure tail", "text": log},
+          }).encode()
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/check-runs",
+              data=payload,
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+              method="POST",
+          )
+          urllib.request.urlopen(req).read()
+          PY
