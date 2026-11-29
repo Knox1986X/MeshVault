@@ -86,8 +86,12 @@ pub fn uri_rule_matches_page(rule: &UriRule, page_url: &str) -> bool {
 
     match rule.match_mode {
         UriMatchMode::Never => false,
-        UriMatchMode::ExactHost => page_host == stored_host,
-        UriMatchMode::BaseDomain | UriMatchMode::Regex => {
+        UriMatchMode::Exact => {
+            page_url.trim().trim_end_matches('/') == rule.uri.trim().trim_end_matches('/')
+        }
+        UriMatchMode::StartsWith => page_url.starts_with(rule.uri.trim()),
+        UriMatchMode::Host => page_host == stored_host,
+        UriMatchMode::BaseDomain => {
             if page_host == stored_host {
                 return true;
             }
@@ -355,13 +359,9 @@ mod tests {
     fn vault_passkey_autofill_ssh_and_tombstone() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("vault.db");
-        let (mut sess, _) = VaultSession::create(
-            &db,
-            b"MasterPass!99",
-            "CachyOS",
-            Argon2Params::minimal_for_tests(),
-        )
-        .unwrap();
+        let (mut sess, _) =
+            VaultSession::create(&db, b"MasterPass!99", "CachyOS", Argon2Params::fast_test())
+                .unwrap();
 
         let create_req = serde_json::json!({
             "rp": { "id": "github.com", "name": "GitHub" },
@@ -419,7 +419,15 @@ mod tests {
             auth_val["response"]["signature"].as_str().unwrap(),
         )
         .unwrap();
-        assert_eq!(sess.state.secrets.get(&pk_id).unwrap().passkey_sign_count.value, 1);
+        assert_eq!(
+            sess.state
+                .secrets
+                .get(&pk_id)
+                .unwrap()
+                .passkey_sign_count
+                .value,
+            1
+        );
 
         // Ed25519 SSH key generation + tombstone delete
         let (ssh_id, ssh_pub) = sess.generate_and_save_ssh_key("Homelab", "git").unwrap();

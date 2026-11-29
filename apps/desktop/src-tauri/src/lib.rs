@@ -584,8 +584,7 @@ async fn create_passkey_cmd(
     let challenge_bytes =
         meshvault_crypto::keys::random_bytes::<32>().map_err(|e| e.to_string())?;
     let challenge = URL_SAFE_NO_PAD.encode(challenge_bytes);
-    let user_id_bytes =
-        meshvault_crypto::keys::random_bytes::<16>().map_err(|e| e.to_string())?;
+    let user_id_bytes = meshvault_crypto::keys::random_bytes::<16>().map_err(|e| e.to_string())?;
     let user_id = URL_SAFE_NO_PAD.encode(user_id_bytes);
     let display_rp = if rp_name.trim().is_empty() {
         clean_rp.clone()
@@ -649,7 +648,10 @@ async fn set_browser_bridge_enabled(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<BrowserBridgeStatusDto, String> {
-    state.browser_bridge.enabled.store(enabled, Ordering::Relaxed);
+    state
+        .browser_bridge
+        .enabled
+        .store(enabled, Ordering::Relaxed);
     Ok(state.browser_bridge.snapshot())
 }
 

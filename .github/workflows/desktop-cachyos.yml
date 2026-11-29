@@ -21,12 +21,12 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Install Tauri v2, AppImage & FUSE3 Linux deps
         run: |
-          sudo apt-get update && sudo apt-get install -y --fix-missing \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip || \
-          (sleep 5 && sudo apt-get update && sudo apt-get install -y --fix-missing \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip)
+          for i in 1 2 3; do
+            sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y --fix-missing \
+              libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+              libfuse3-dev pkg-config xdg-utils file squashfs-tools desktop-file-utils zip && break
+            sleep 5
+          done
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test Browser Extension MV3 manifests & WebAuthn codec
@@ -105,7 +105,7 @@ jobs:
           import json, os, urllib.request
           log = open("/tmp/ci-desktop.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci-desktop.log") else "No log"
           payload = json.dumps({
-              "name": "ci-diag-desktop",
+              "name": f"ci-diag-desktop-{os.environ.get('GITHUB_EVENT_NAME', 'run')}",
               "head_sha": os.environ["GITHUB_SHA"],
               "status": "completed",
               "conclusion": "neutral",

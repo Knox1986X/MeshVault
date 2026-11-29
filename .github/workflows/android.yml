@@ -30,7 +30,9 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
       - name: Build Rust FFI + generate UniFFI Kotlin bindings
+        shell: bash
         run: |
+          set -o pipefail
           if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
             if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
               export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
@@ -100,7 +102,7 @@ jobs:
           import json, os, urllib.request
           log = open("/tmp/ci-android.log", errors="replace").read()[-60000:] if os.path.exists("/tmp/ci-android.log") else "No log"
           payload = json.dumps({
-              "name": "ci-diag-android",
+              "name": f"ci-diag-android-{os.environ.get('GITHUB_EVENT_NAME', 'run')}",
               "head_sha": os.environ["GITHUB_SHA"],
               "status": "completed",
               "conclusion": "neutral",

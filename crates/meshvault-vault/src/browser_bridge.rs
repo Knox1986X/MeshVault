@@ -424,8 +424,8 @@ pub fn install_native_messaging_hosts(
             "type": "stdio",
             "allowed_origins": allowed_origins,
         });
-        let chromium_json = serde_json::to_string_pretty(&chromium_manifest)
-            .map_err(std::io::Error::other)?;
+        let chromium_json =
+            serde_json::to_string_pretty(&chromium_manifest).map_err(std::io::Error::other)?;
         let dirs = [
             config_home.join("google-chrome/NativeMessagingHosts"),
             config_home.join("chromium/NativeMessagingHosts"),
@@ -480,13 +480,9 @@ mod tests {
     fn browser_bridge_autofill_anti_phishing_and_passkey_flow() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let (sess, _) = VaultSession::create(
-            &db,
-            b"StrongPass!42",
-            "CachyOS",
-            Argon2Params::minimal_for_tests(),
-        )
-        .unwrap();
+        let (sess, _) =
+            VaultSession::create(&db, b"StrongPass!42", "CachyOS", Argon2Params::fast_test())
+                .unwrap();
 
         let mut opt = None;
         let locked = handle_browser_request(
