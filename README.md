@@ -40,6 +40,7 @@ MeshVault is engineered from first principles in **Rust (core)** + **Tauri v2 / 
 - [`docs/CRYPTO_SPEC.md`](docs/CRYPTO_SPEC.md) — Formal binary envelopes (`MVCH`, `MVPK`, `MVSNAP`) & KDF spec
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Threat model, CRDTs & comparison matrix
 - [`docs/CACHYOS_AND_ANDROID_SETUP.md`](docs/CACHYOS_AND_ANDROID_SETUP.md) — Build & packaging instructions
+- [`docs/QUICKSTART.md`](docs/QUICKSTART.md) — Пошаговая шпаргалка запуска (CachyOS CLI/FUSE3/SSH + Android Passkeys/Autofill/P2P)
 - [`spec/test-vectors/v1_golden_vectors.json`](spec/test-vectors/v1_golden_vectors.json) — Golden KAT vectors
 - [`tools/verify_spec.py`](tools/verify_spec.py) — Independent Python reference crypto verifier
 - [`crates/meshvault-crypto`](crates/meshvault-crypto) — Argon2id, HKDF-SHA512, XChaCha20-Poly1305, FastCDC, Keyed BLAKE3, MVPK, Ed25519

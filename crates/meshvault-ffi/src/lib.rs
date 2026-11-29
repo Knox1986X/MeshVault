@@ -1,6 +1,11 @@
 use std::sync::{Arc, Mutex as StdMutex};
 
-use meshvault_crypto::keys::{Argon2Params, generate_secure_password};
+use meshvault_crypto::{
+    keys::{Argon2Params, generate_secure_password},
+    passkey::{
+        create_passkey_registration, extract_excluded_credential_ids, sign_passkey_assertion,
+    },
+};
 use meshvault_sync::{
     DropboxBackend, DropboxConfig, GoogleDriveBackend, GoogleDriveConfig, LocalFsBackend,
     MeshRouter, P2pListenerHandle, ReplicationPolicy, S3Backend, S3Config, StorageTier,
@@ -41,9 +46,22 @@ pub struct FfiSecretItem {
     pub totp_secret: Option<String>,
     pub ssh_public_openssh: Option<String>,
     pub passkey_rp_id: Option<String>,
+    pub passkey_credential_id: Option<String>,
     pub notes: String,
     pub favorite: bool,
     pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPasskeyCreateResult {
+    pub secret_id: String,
+    pub registration_response_json: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiPasskeyAssertResult {
+    pub secret_id: String,
+    pub authentication_response_json: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -269,6 +287,7 @@ impl MeshVaultHandle {
                         totp_secret: s.totp.value.as_ref().map(|t| t.secret_base32.clone()),
                         ssh_public_openssh: s.ssh_public_openssh.value.clone(),
                         passkey_rp_id: s.passkey_rp_id.value.clone(),
+                        passkey_credential_id: s.passkey_credential_id.value.clone(),
                         notes: s.notes.value.clone(),
                         favorite: s.favorite.value,
                         updated_at_ms: latest_ms as i64,
@@ -854,5 +873,235 @@ impl MeshVaultHandle {
             applied_remote_snapshots: rep.applied_remote_snapshots,
             transferred_chunks: rep.transferred_chunks,
         })
+    }
+
+    pub fn create_webauthn_passkey(
+        &self,
+        request_json: String,
+        origin: String,
+        client_data_hash: Option<Vec<u8>>,
+    ) -> Result<FfiPasskeyCreateResult, FfiError> {
+        let excluded = extract_excluded_credential_ids(&request_json)
+            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+        let created = create_passkey_registration(&request_json, &origin, client_data_hash.as_deref())
+            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            if !excluded.is_empty() {
+                let conflict = sess.state.active_secrets().into_iter().any(|s| {
+                    s.kind == SecretItemKind::Passkey
+                        && s.passkey_rp_id
+                            .value
+                            .as_deref()
+                            .is_some_and(|rp| rp.eq_ignore_ascii_case(&created.rp_id))
+                        && s.passkey_credential_id
+                            .value
+                            .as_deref()
+                            .is_some_and(|cid| excluded.iter().any(|ex| ex == cid))
+                });
+                if conflict {
+                    return Err(FfiError::InvalidInput {
+                        msg: "Passkey already registered for this relying party".into(),
+                    });
+                }
+            }
+
+            let secret_id = Uuid::new_v4();
+            let ts = sess.next_timestamp();
+            let uris = vec![UriRule {
+                uri: format!("https://{}", created.rp_id),
+                match_mode: UriMatchMode::BaseDomain,
+            }];
+            let mut entry = SecretEntry::new_login(
+                secret_id,
+                created.rp_name.clone(),
+                created.username.clone(),
+                String::new(),
+                uris,
+                ts,
+            );
+            entry.kind = SecretItemKind::Passkey;
+            entry.passkey_rp_id = LwwField::new(Some(created.rp_id.clone()), ts);
+            entry.passkey_credential_id =
+                LwwField::new(Some(created.credential_id_b64u.clone()), ts);
+            entry.passkey_user_handle = LwwField::new(Some(created.user_handle_b64u.clone()), ts);
+            entry.passkey_private_key_hex = LwwField::new(Some(created.private_key_hex), ts);
+            entry.passkey_sign_count = LwwField::new(0, ts);
+            entry.notes = LwwField::new(
+                format!("WebAuthn ES256 Passkey (SPKI: {})", created.public_key_spki_b64u),
+                ts,
+            );
+
+            sess.upsert_secret(entry)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+
+            Ok(FfiPasskeyCreateResult {
+                secret_id: secret_id.to_string(),
+                registration_response_json: created.registration_response_json,
+            })
+        })
+    }
+
+    pub fn sign_webauthn_assertion(
+        &self,
+        secret_id: String,
+        request_json: String,
+        origin: String,
+        client_data_hash: Option<Vec<u8>>,
+    ) -> Result<FfiPasskeyAssertResult, FfiError> {
+        let uuid = Uuid::parse_str(&secret_id)
+            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+        self.runtime.block_on(async {
+            let mut guard = self.session.lock().await;
+            let sess = guard.as_mut().ok_or(FfiError::Locked)?;
+            let existing = sess
+                .state
+                .secrets
+                .get(&uuid)
+                .filter(|s| !s.deleted.value && s.kind == SecretItemKind::Passkey)
+                .ok_or_else(|| FfiError::InvalidInput {
+                    msg: "Passkey entry not found".into(),
+                })?
+                .clone();
+
+            let rp_id = existing
+                .passkey_rp_id
+                .value
+                .as_deref()
+                .ok_or_else(|| FfiError::InvalidInput {
+                    msg: "Passkey missing RP ID".into(),
+                })?;
+            let cred_id = existing
+                .passkey_credential_id
+                .value
+                .as_deref()
+                .ok_or_else(|| FfiError::InvalidInput {
+                    msg: "Passkey missing credential ID".into(),
+                })?;
+            let user_handle = existing.passkey_user_handle.value.as_deref().unwrap_or("");
+            let priv_hex = existing
+                .passkey_private_key_hex
+                .value
+                .as_deref()
+                .ok_or_else(|| FfiError::InvalidInput {
+                    msg: "Passkey missing P-256 private key".into(),
+                })?;
+
+            let out = sign_passkey_assertion(
+                &request_json,
+                &origin,
+                client_data_hash.as_deref(),
+                rp_id,
+                cred_id,
+                user_handle,
+                priv_hex,
+                existing.passkey_sign_count.value,
+            )
+            .map_err(|_| FfiError::BadCredentials)?;
+
+            let ts = sess.next_timestamp();
+            let mut updated = existing;
+            updated.passkey_sign_count = LwwField::new(out.new_sign_count, ts);
+            sess.upsert_secret(updated)
+                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+
+            Ok(FfiPasskeyAssertResult {
+                secret_id,
+                authentication_response_json: out.authentication_response_json,
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meshvault_crypto::passkey::verify_passkey_assertion;
+    use tempfile::tempdir;
+
+    #[test]
+    fn ffi_webauthn_passkey_create_persist_and_assert() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("mobile.db");
+        let created_vault = create_mobile_vault(
+            db.to_string_lossy().into_owned(),
+            "AndroidTest!Pass99".into(),
+            "Pixel-9".into(),
+        )
+        .unwrap();
+        let handle = created_vault.handle;
+
+        let create_req = serde_json::json!({
+            "rp": { "id": "example.org", "name": "Example Corp" },
+            "user": { "id": "dXNlcjQy", "name": "alice@example.org", "displayName": "Alice" },
+            "challenge": "Y2hhbGxlbmdlLTAx",
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }]
+        })
+        .to_string();
+
+        let reg = handle
+            .create_webauthn_passkey(create_req.clone(), "https://example.org".into(), None)
+            .unwrap();
+        let reg_json: serde_json::Value =
+            serde_json::from_str(&reg.registration_response_json).unwrap();
+        let cred_id = reg_json["id"].as_str().unwrap().to_string();
+        let spki = reg_json["response"]["publicKey"].as_str().unwrap().to_string();
+
+        let secrets = handle.list_secrets().unwrap();
+        assert_eq!(secrets.len(), 1);
+        assert_eq!(secrets[0].kind, "Passkey");
+        assert_eq!(secrets[0].passkey_rp_id.as_deref(), Some("example.org"));
+        assert_eq!(secrets[0].passkey_credential_id.as_deref(), Some(cred_id.as_str()));
+
+        // Duplicate exclusion check
+        let dup_req = serde_json::json!({
+            "rp": { "id": "example.org", "name": "Example Corp" },
+            "user": { "id": "dXNlcjQy", "name": "alice@example.org" },
+            "challenge": "Y2hhbGxlbmdlLTAy",
+            "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }],
+            "excludeCredentials": [{ "type": "public-key", "id": cred_id }]
+        })
+        .to_string();
+        assert!(
+            handle
+                .create_webauthn_passkey(dup_req, "https://example.org".into(), None)
+                .is_err()
+        );
+
+        // Lock & reopen to prove encrypted SQLite CRDT persistence of passkey private key
+        handle.lock_vault();
+        let reopened = open_vault_password(
+            db.to_string_lossy().into_owned(),
+            "AndroidTest!Pass99".into(),
+        )
+        .unwrap();
+
+        let get_req = serde_json::json!({
+            "challenge": "YXNzZXJ0LTAx",
+            "rpId": "example.org",
+            "allowCredentials": [{ "type": "public-key", "id": cred_id }]
+        })
+        .to_string();
+        let prehash = vec![0x7Au8; 32];
+        let assertion = reopened
+            .sign_webauthn_assertion(
+                reg.secret_id,
+                get_req,
+                "https://example.org".into(),
+                Some(prehash.clone()),
+            )
+            .unwrap();
+        let auth_json: serde_json::Value =
+            serde_json::from_str(&assertion.authentication_response_json).unwrap();
+        verify_passkey_assertion(
+            &spki,
+            auth_json["response"]["authenticatorData"].as_str().unwrap(),
+            &prehash,
+            true,
+            auth_json["response"]["signature"].as_str().unwrap(),
+        )
+        .unwrap();
     }
 }

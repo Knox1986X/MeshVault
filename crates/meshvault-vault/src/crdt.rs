@@ -62,6 +62,14 @@ pub struct CustomField {
     pub hidden: bool,
 }
 
+fn default_lww_opt_string() -> LwwField<Option<String>> {
+    LwwField::new(None, HlcTimestamp::zero(0))
+}
+
+fn default_lww_u32() -> LwwField<u32> {
+    LwwField::new(0, HlcTimestamp::zero(0))
+}
+
 /// Password / Secret vault item where every mutable field is an independent CRDT register.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecretEntry {
@@ -77,6 +85,12 @@ pub struct SecretEntry {
     pub ssh_public_openssh: LwwField<Option<String>>,
     pub passkey_rp_id: LwwField<Option<String>>,
     pub passkey_credential_id: LwwField<Option<String>>,
+    #[serde(default = "default_lww_opt_string")]
+    pub passkey_user_handle: LwwField<Option<String>>,
+    #[serde(default = "default_lww_opt_string")]
+    pub passkey_private_key_hex: LwwField<Option<String>>,
+    #[serde(default = "default_lww_u32")]
+    pub passkey_sign_count: LwwField<u32>,
     pub custom_fields: LwwField<Vec<CustomField>>,
     pub tags: LwwField<Vec<String>>,
     pub favorite: LwwField<bool>,
@@ -106,6 +120,9 @@ impl SecretEntry {
             ssh_public_openssh: LwwField::new(None, ts),
             passkey_rp_id: LwwField::new(None, ts),
             passkey_credential_id: LwwField::new(None, ts),
+            passkey_user_handle: LwwField::new(None, ts),
+            passkey_private_key_hex: LwwField::new(None, ts),
+            passkey_sign_count: LwwField::new(0, ts),
             custom_fields: LwwField::new(Vec::new(), ts),
             tags: LwwField::new(Vec::new(), ts),
             favorite: LwwField::new(false, ts),
@@ -126,6 +143,15 @@ impl SecretEntry {
         self.passkey_rp_id.merge(other.passkey_rp_id);
         self.passkey_credential_id
             .merge(other.passkey_credential_id);
+        self.passkey_user_handle.merge(other.passkey_user_handle);
+        self.passkey_private_key_hex
+            .merge(other.passkey_private_key_hex);
+        let max_sc = self
+            .passkey_sign_count
+            .value
+            .max(other.passkey_sign_count.value);
+        self.passkey_sign_count.merge(other.passkey_sign_count);
+        self.passkey_sign_count.value = max_sc;
         self.custom_fields.merge(other.custom_fields);
         self.tags.merge(other.tags);
         self.favorite.merge(other.favorite);

@@ -11,6 +11,8 @@ import uniffi.meshvault_ffi.FfiAuditSummary
 import uniffi.meshvault_ffi.FfiBackendHealth
 import uniffi.meshvault_ffi.FfiMediaItem
 import uniffi.meshvault_ffi.FfiPairingInfo
+import uniffi.meshvault_ffi.FfiPasskeyAssertResult
+import uniffi.meshvault_ffi.FfiPasskeyCreateResult
 import uniffi.meshvault_ffi.FfiSecretItem
 import uniffi.meshvault_ffi.FfiSyncReport
 import uniffi.meshvault_ffi.FfiTotpResult
@@ -213,4 +215,23 @@ object VaultRepository {
     }
 
     fun localPairingInfo(): FfiPairingInfo? = handle?.localPairingInfo()
+
+    suspend fun createWebauthnPasskey(
+        requestJson: String,
+        origin: String,
+        clientDataHash: ByteArray?
+    ): FfiPasskeyCreateResult = withContext(Dispatchers.IO) {
+        val h = requireNotNull(handle) { "Vault is locked" }
+        h.createWebauthnPasskey(requestJson, origin, clientDataHash)
+    }
+
+    suspend fun signWebauthnAssertion(
+        secretId: String,
+        requestJson: String,
+        origin: String,
+        clientDataHash: ByteArray?
+    ): FfiPasskeyAssertResult = withContext(Dispatchers.IO) {
+        val h = requireNotNull(handle) { "Vault is locked" }
+        h.signWebauthnAssertion(secretId, requestJson, origin, clientDataHash)
+    }
 }

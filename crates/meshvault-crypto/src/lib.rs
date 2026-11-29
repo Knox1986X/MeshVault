@@ -4,6 +4,7 @@ pub mod error;
 pub mod keys;
 pub mod p2p_handshake;
 pub mod pack;
+pub mod passkey;
 pub mod signing;
 
 pub use aead::{open_chunk, open_record, padded_chunk_len, seal_chunk, seal_record};
@@ -18,4 +19,9 @@ pub use p2p_handshake::{
     P2pResponderPending, P2pSessionKeys, compute_sas_digits,
 };
 pub use pack::{PackEntry, PackEntryKind, open_pack, padded_pack_len, seal_pack};
+pub use passkey::{
+    PasskeyAssertionOutput, PasskeyRegistrationOutput, create_passkey_registration,
+    extract_excluded_credential_ids, extract_request_filter, sign_passkey_assertion,
+    verify_passkey_assertion,
+};
 pub use signing::{DeviceSigningKey, snapshot_signing_message, verify_strict};

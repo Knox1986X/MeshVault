@@ -5,22 +5,36 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.credentials.CreatePasswordRequest
+import androidx.credentials.CreatePasswordResponse
+import androidx.credentials.CreatePublicKeyCredentialRequest
+import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.GetCredentialResponse
+import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PasswordCredential
+import androidx.credentials.PublicKeyCredential
+import androidx.credentials.exceptions.CreateCredentialUnknownException
+import androidx.credentials.exceptions.GetCredentialUnknownException
+import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.PendingIntentHandler
 import androidx.fragment.app.FragmentActivity
 import ai.meshvault.data.VaultRepository
+import ai.meshvault.passkey.PasskeyRequestParser
 import ai.meshvault.ui.MeshVaultApp
+import java.security.MessageDigest
 
 class MainActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_CREDENTIAL_SECRET_ID = "ai.meshvault.extra.CREDENTIAL_SECRET_ID"
+        const val EXTRA_CREATE_CREDENTIAL_FLOW = "ai.meshvault.extra.CREATE_CREDENTIAL_FLOW"
     }
 
     private var incomingUri by mutableStateOf<Uri?>(null)
@@ -58,21 +72,191 @@ class MainActivity : FragmentActivity() {
         if (intent == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return false
         }
+        if (maybeCompleteGetCredential(intent)) {
+            return true
+        }
+        if (maybeCompleteCreateCredential(intent)) {
+            return true
+        }
+        return false
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun maybeCompleteGetCredential(intent: Intent): Boolean {
         val secretId = intent.getStringExtra(EXTRA_CREDENTIAL_SECRET_ID) ?: return false
         val getReq = PendingIntentHandler.retrieveProviderGetCredentialRequest(intent) ?: return false
-        val handle = VaultRepository.currentHandle() ?: return false
-        if (!handle.isUnlocked()) return false
-        val secret = runCatching { handle.listSecrets().firstOrNull { it.id == secretId } }.getOrNull()
-            ?: return false
-        if (secret.password.isEmpty() || getReq.credentialOptions.isEmpty()) return false
+        val handle = VaultRepository.currentHandle()
+        if (handle == null || !handle.isUnlocked()) {
+            val errIntent = Intent()
+            PendingIntentHandler.setGetCredentialException(
+                errIntent,
+                GetCredentialUnknownException("MeshVault is locked")
+            )
+            setResult(Activity.RESULT_OK, errIntent)
+            finish()
+            return true
+        }
 
+        val secret = runCatching { handle.listSecrets().firstOrNull { it.id == secretId } }.getOrNull()
+        if (secret == null || getReq.credentialOptions.isEmpty()) {
+            val errIntent = Intent()
+            PendingIntentHandler.setGetCredentialException(
+                errIntent,
+                GetCredentialUnknownException("Selected credential no longer exists")
+            )
+            setResult(Activity.RESULT_OK, errIntent)
+            finish()
+            return true
+        }
+
+        val pkOpt = getReq.credentialOptions.filterIsInstance<GetPublicKeyCredentialOption>().firstOrNull()
         val resultIntent = Intent()
-        PendingIntentHandler.setGetCredentialResponse(
-            resultIntent,
-            GetCredentialResponse(PasswordCredential(secret.username.ifBlank { secret.title }, secret.password))
-        )
+        if (pkOpt != null && secret.kind == "Passkey") {
+            val rpId = PasskeyRequestParser.parseGetOptions(pkOpt.requestJson).rpId
+                ?: secret.passkeyRpId
+                ?: getReq.callingAppInfo.packageName
+            val (origin, cdHash) = resolveOriginAndClientDataHash(
+                callingAppInfo = getReq.callingAppInfo,
+                clientDataHash = pkOpt.clientDataHash,
+                fallbackRpId = rpId
+            )
+            val assertion = runCatching {
+                handle.signWebauthnAssertion(
+                    secretId = secret.id,
+                    requestJson = pkOpt.requestJson,
+                    origin = origin,
+                    clientDataHash = cdHash
+                )
+            }
+            assertion.onSuccess { res ->
+                PendingIntentHandler.setGetCredentialResponse(
+                    resultIntent,
+                    GetCredentialResponse(PublicKeyCredential(res.authenticationResponseJson))
+                )
+            }.onFailure { err ->
+                PendingIntentHandler.setGetCredentialException(
+                    resultIntent,
+                    GetCredentialUnknownException(err.message ?: "Passkey assertion failed")
+                )
+            }
+            setResult(Activity.RESULT_OK, resultIntent)
+            finish()
+            return true
+        }
+
+        if (secret.password.isEmpty()) {
+            PendingIntentHandler.setGetCredentialException(
+                resultIntent,
+                GetCredentialUnknownException("Selected entry has no password")
+            )
+        } else {
+            PendingIntentHandler.setGetCredentialResponse(
+                resultIntent,
+                GetCredentialResponse(PasswordCredential(secret.username.ifBlank { secret.title }, secret.password))
+            )
+        }
         setResult(Activity.RESULT_OK, resultIntent)
         finish()
         return true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun maybeCompleteCreateCredential(intent: Intent): Boolean {
+        val createReq = PendingIntentHandler.retrieveProviderCreateCredentialRequest(intent) ?: return false
+        val handle = VaultRepository.currentHandle()
+        val resultIntent = Intent()
+        if (handle == null || !handle.isUnlocked()) {
+            PendingIntentHandler.setCreateCredentialException(
+                resultIntent,
+                CreateCredentialUnknownException("Unlock MeshVault before saving credentials")
+            )
+            setResult(Activity.RESULT_OK, resultIntent)
+            finish()
+            return true
+        }
+
+        when (val callingReq = createReq.callingRequest) {
+            is CreatePublicKeyCredentialRequest -> {
+                val info = PasskeyRequestParser.parseCreateDisplayInfo(callingReq.requestJson)
+                val fallbackRp = info.rpId ?: createReq.callingAppInfo.packageName
+                val (origin, cdHash) = resolveOriginAndClientDataHash(
+                    callingAppInfo = createReq.callingAppInfo,
+                    clientDataHash = callingReq.clientDataHash,
+                    fallbackRpId = fallbackRp
+                )
+                runCatching {
+                    handle.createWebauthnPasskey(
+                        requestJson = callingReq.requestJson,
+                        origin = origin,
+                        clientDataHash = cdHash
+                    )
+                }.onSuccess { res ->
+                    PendingIntentHandler.setCreateCredentialResponse(
+                        resultIntent,
+                        CreatePublicKeyCredentialResponse(res.registrationResponseJson)
+                    )
+                }.onFailure { err ->
+                    PendingIntentHandler.setCreateCredentialException(
+                        resultIntent,
+                        CreateCredentialUnknownException(err.message ?: "Passkey creation failed")
+                    )
+                }
+            }
+            is CreatePasswordRequest -> {
+                runCatching {
+                    val uri = callingReq.origin ?: "https://${createReq.callingAppInfo.packageName}"
+                    handle.upsertLogin(
+                        id = null,
+                        title = createReq.callingAppInfo.packageName,
+                        username = callingReq.id,
+                        password = callingReq.password,
+                        uri = uri,
+                        totpSecret = null,
+                        notes = "Saved via Android Credential Manager"
+                    )
+                }.onSuccess {
+                    PendingIntentHandler.setCreateCredentialResponse(
+                        resultIntent,
+                        CreatePasswordResponse()
+                    )
+                }.onFailure { err ->
+                    PendingIntentHandler.setCreateCredentialException(
+                        resultIntent,
+                        CreateCredentialUnknownException(err.message ?: "Failed to save password")
+                    )
+                }
+            }
+            else -> {
+                PendingIntentHandler.setCreateCredentialException(
+                    resultIntent,
+                    CreateCredentialUnknownException("Unsupported credential request type")
+                )
+            }
+        }
+        setResult(Activity.RESULT_OK, resultIntent)
+        finish()
+        return true
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun resolveOriginAndClientDataHash(
+        callingAppInfo: CallingAppInfo,
+        clientDataHash: ByteArray?,
+        fallbackRpId: String
+    ): Pair<String, ByteArray?> {
+        if (callingAppInfo.isOriginPopulated() && clientDataHash != null && clientDataHash.size == 32) {
+            return "https://$fallbackRpId" to clientDataHash
+        }
+        val signers = callingAppInfo.signingInfo.apkContentsSigners
+            ?: callingAppInfo.signingInfo.signingCertificateHistory
+        val certBytes = signers?.firstOrNull()?.toByteArray()
+        val nativeOrigin = if (certBytes != null) {
+            val digest = MessageDigest.getInstance("SHA-256").digest(certBytes)
+            val b64 = Base64.encodeToString(digest, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
+            "android:apk-key-hash:$b64"
+        } else {
+            "android:${callingAppInfo.packageName}"
+        }
+        return nativeOrigin to null
     }
 }

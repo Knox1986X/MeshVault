@@ -402,6 +402,9 @@ private fun SecretDetailDialog(
                 item.passkeyRpId?.let { rp ->
                     Text("Passkey RP: $rp", fontFamily = FontFamily.Monospace)
                 }
+                item.passkeyCredentialId?.let { cid ->
+                    Text("Credential ID: ${cid.take(28)}...", fontFamily = FontFamily.Monospace)
+                }
                 item.sshPublicOpenssh?.let { pk ->
                     Text("SSH Pub: ${pk.take(48)}...", fontFamily = FontFamily.Monospace)
                 }

@@ -29,3 +29,7 @@ thiserror.workspace = true
 tokio.workspace = true
 uniffi.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3.16.0"
