@@ -851,8 +851,14 @@ impl MeshVaultHandle {
         micro_thumb_b64: Option<String>,
         parent_id: Option<String>,
     ) -> Result<String, FfiError> {
-        let data = std::fs::read(&file_path)
-            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
+        let read_res = std::fs::read(&file_path);
+        let data = match read_res {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                let msg = e.to_string();
+                return Err(FfiError::InvalidInput { msg });
+            }
+        };
         self.ingest_media_into_folder(name, mime_type, data, micro_thumb_b64, parent_id)
     }
 
