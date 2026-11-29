@@ -23,13 +23,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/Knox1986X/MeshVault"
 
 [workspace.dependencies]
 # Cryptography & Memory Hygiene
 argon2 = "0.5.3"
 blake3 = "1.8.8"
-chacha20poly1305 = { version = "0.10.1", features = ["zeroize"] }
+chacha20poly1305 = "0.10.1"
 ed25519-dalek = { version = "2.1.1", features = ["zeroize"] }
 fastcdc = "5.0.0"
 getrandom = "0.2.15"

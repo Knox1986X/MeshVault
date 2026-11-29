@@ -20,7 +20,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
@@ -31,10 +31,17 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build Rust FFI + generate UniFFI Kotlin bindings
         shell: bash
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
           set -o pipefail
+          if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
+            if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
+              export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
+            else
+              sdkmanager "ndk;27.2.12479018"
+              export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+              export ANDROID_NDK_ROOT="${ANDROID_NDK_HOME}"
+            fi
+          fi
           bash apps/android/scripts/build-rust-ffi.sh 2>&1 | tee /tmp/ci.log
       - name: Run JVM Unit Tests & Build Android Debug APK
         working-directory: apps/android
