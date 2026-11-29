@@ -144,9 +144,8 @@ adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 MeshVault шифрует все данные локально и распределяет чанки по **Hot** (пароли, CRDT-снимки, микро-превью) и **Cold** (крупные фото и 4K-видео) уровням:
 
 - **Google Drive / Dropbox (OAuth2 PKCE)**:
-  Зарегистрируйте OAuth2 Client ID в Google Cloud Console / Dropbox App Console с redirect URI:
-  `ai.meshvault://oauth2/callback`
-  Получение refresh token на CachyOS:
+  - **На Android** в Google Cloud Console / Dropbox App Console зарегистрируйте redirect URI `ai.meshvault://oauth2/callback` и подключайте облако прямо во вкладке **Mesh** (через Chrome Custom Tabs).
+  - **На CachyOS (CLI)** зарегистрируйте loopback redirect URI (`http://127.0.0.1` — RFC 8252, порт подбирается автоматически) и получите refresh token:
   ```bash
   meshvault oauth-pkce --provider google-drive --client-id "<ВАШ_CLIENT_ID>"
   meshvault oauth-pkce --provider dropbox --client-id "<ВАШ_APP_KEY>"
