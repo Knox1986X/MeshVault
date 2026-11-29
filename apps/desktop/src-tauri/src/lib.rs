@@ -439,9 +439,10 @@ async fn list_media(state: State<'_, AppState>) -> Result<Vec<MediaDto>, String>
         .list_gallery_nodes()
         .into_iter()
         .map(|g| {
-            let cover_stream_url = g
-                .cover_asset_id
-                .map(|cid| format!("mvmedia://localhost/asset/{cid}"));
+            let cover_stream_url = match g.cover_asset_id {
+                Some(cid) => Some(format!("mvmedia://localhost/asset/{cid}")),
+                None => None,
+            };
             MediaDto {
                 id: g.id.to_string(),
                 name: g.name,
@@ -613,6 +614,13 @@ async fn ingest_media_bytes(
     Ok(asset_id.to_string())
 }
 
+fn is_appimage_asset(a: &serde_json::Value) -> bool {
+    match a["name"].as_str() {
+        Some(n) => n.ends_with(".AppImage"),
+        None => false,
+    }
+}
+
 #[tauri::command]
 async fn check_github_update() -> Result<GitHubUpdateDto, String> {
     let client = reqwest::Client::builder()
@@ -631,32 +639,22 @@ async fn check_github_update() -> Result<GitHubUpdateDto, String> {
     }
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let assets = json["assets"].as_array().cloned().unwrap_or_default();
-    let appimg = assets
-        .iter()
-        .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".AppImage")));
+    let appimg = assets.iter().find(|a| is_appimage_asset(a));
+    let appimage_url = appimg.and_then(|a| a["browser_download_url"].as_str());
+    let updated_at = appimg.and_then(|a| a["updated_at"].as_str());
+    let release_tag = json["tag_name"].as_str().unwrap_or("preview-latest");
+    let raw_sha = json["target_commitish"].as_str().unwrap_or_default();
+    let latest_commit: String = raw_sha.chars().take(8).collect();
+    let default_url = "https://github.com/Knox1986X/MeshVault/releases/tag/preview-latest";
+    let release_url = json["html_url"].as_str().unwrap_or(default_url);
     Ok(GitHubUpdateDto {
         current_version: env!("CARGO_PKG_VERSION").to_string(),
-        release_tag: json["tag_name"]
-            .as_str()
-            .unwrap_or("preview-latest")
-            .to_string(),
-        latest_commit: json["target_commitish"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(8)
-            .collect(),
-        release_url: json["html_url"]
-            .as_str()
-            .unwrap_or("https://github.com/Knox1986X/MeshVault/releases/tag/preview-latest")
-            .to_string(),
-        appimage_url: appimg
-            .and_then(|a| a["browser_download_url"].as_str())
-            .map(ToString::to_string),
+        release_tag: release_tag.to_string(),
+        latest_commit,
+        release_url: release_url.to_string(),
+        appimage_url: appimage_url.map(ToString::to_string),
         appimage_size: appimg.and_then(|a| a["size"].as_u64()),
-        updated_at: appimg
-            .and_then(|a| a["updated_at"].as_str())
-            .map(ToString::to_string),
+        updated_at: updated_at.map(ToString::to_string),
     })
 }
 

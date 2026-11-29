@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use crate::{
-    VaultSession,
     crdt::{LwwField, MediaKind, VaultNode},
     error::{Result, VaultError},
+    store::VaultSession,
 };
 
 /// Enriched CRDT gallery node summary shared by Android FFI and Desktop UI.
@@ -38,6 +38,12 @@ fn sanitize_segment(raw: &str) -> Option<String> {
     }
 }
 
+fn cmp_vault_nodes(a: &&VaultNode, b: &&VaultNode) -> std::cmp::Ordering {
+    let an = a.name.value.to_ascii_lowercase();
+    let bn = b.name.value.to_ascii_lowercase();
+    an.cmp(&bn).then_with(|| a.id.cmp(&b.id))
+}
+
 fn resolve_folder_cover(
     folder_id: Uuid,
     children_map: &HashMap<Option<Uuid>, Vec<&VaultNode>>,
@@ -57,13 +63,7 @@ fn resolve_folder_cover(
             continue;
         };
         let mut sorted: Vec<&VaultNode> = children.clone();
-        sorted.sort_by(|a, b| {
-            a.name
-                .value
-                .to_ascii_lowercase()
-                .cmp(&b.name.value.to_ascii_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        sorted.sort_by(cmp_vault_nodes);
 
         for child in sorted {
             match child.kind {
@@ -108,6 +108,16 @@ fn resolve_folder_cover(
         Some((thumb, aid)) => (thumb, Some(aid), media_count, subfolder_count),
         None => (None, None, media_count, subfolder_count),
     }
+}
+
+fn cmp_gallery_summary(a: &GalleryNodeSummary, b: &GalleryNodeSummary) -> std::cmp::Ordering {
+    let a_dir = a.kind == MediaKind::Folder;
+    let b_dir = b.kind == MediaKind::Folder;
+    let by_kind = b_dir.cmp(&a_dir);
+    let by_time = b.created_at_ms.cmp(&a.created_at_ms);
+    let a_name = a.name.to_ascii_lowercase();
+    let b_name = b.name.to_ascii_lowercase();
+    by_kind.then(by_time).then_with(|| a_name.cmp(&b_name))
 }
 
 fn build_folder_path(node: &VaultNode, nodes_by_id: &HashMap<Uuid, &VaultNode>) -> String {
@@ -312,14 +322,7 @@ impl VaultSession {
             }
         }
 
-        out.sort_by(|a, b| {
-            let a_dir = a.kind == MediaKind::Folder;
-            let b_dir = b.kind == MediaKind::Folder;
-            b_dir
-                .cmp(&a_dir)
-                .then_with(|| b.created_at_ms.cmp(&a.created_at_ms))
-                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
-        });
+        out.sort_by(cmp_gallery_summary);
         out
     }
 }

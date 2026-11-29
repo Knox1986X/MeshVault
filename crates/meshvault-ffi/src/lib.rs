@@ -819,9 +819,13 @@ impl MeshVaultHandle {
             } else {
                 MediaKind::Document
             };
-            let albums = parent_uuid
-                .and_then(|pid| sess.state.nodes.get(&pid).map(|n| vec![n.name.value.clone()]))
-                .unwrap_or_else(|| vec!["Encrypted Gallery".into()]);
+            let parent_album = parent_uuid
+                .and_then(|pid| sess.state.nodes.get(&pid))
+                .map(|n| vec![n.name.value.clone()]);
+            let albums = match parent_album {
+                Some(list) => list,
+                None => vec!["Encrypted Gallery".into()],
+            };
             sess.upsert_node(VaultNode {
                 id: asset_id,
                 kind,
