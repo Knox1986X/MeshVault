@@ -1,6 +1,8 @@
 # Build artifacts
 /target/
 **/target/
+/dist-linux/
+/dist-android/
 /apps/desktop/dist/
 /apps/desktop/node_modules/
 /apps/desktop/src-tauri/target/
@@ -26,6 +28,7 @@ __pycache__/
 *.env
 *.keystore
 *.jks
+*.p12
 *.mvvault
 *.db
 *.db-shm

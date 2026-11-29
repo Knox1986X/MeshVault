@@ -6,7 +6,7 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android-ffi-and-apk:
@@ -40,6 +40,49 @@ jobs:
             fi
           fi
           bash apps/android/scripts/build-rust-ffi.sh
-      - name: Run JVM Unit Tests & Build Android Debug APK
+      - name: Run JVM Unit Tests & Build Signed Installable Android APKs
         working-directory: apps/android
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+        run: |
+          KEYSTORE_PASS=$(openssl rand -hex 24)
+          keytool -genkeypair -v \
+            -keystore /tmp/meshvault-preview.p12 \
+            -storetype PKCS12 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 3650 \
+            -alias meshvault \
+            -storepass "$KEYSTORE_PASS" \
+            -keypass "$KEYSTORE_PASS" \
+            -dname "CN=MeshVault Preview, O=MeshVault"
+
+          export MESHVAULT_KEYSTORE_PATH=/tmp/meshvault-preview.p12
+          export MESHVAULT_KEYSTORE_PASS="$KEYSTORE_PASS"
+          export MESHVAULT_KEY_ALIAS=meshvault
+          export MESHVAULT_KEY_PASS="$KEYSTORE_PASS"
+
+          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+
+          mkdir -p "${GITHUB_WORKSPACE}/dist-android"
+          cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-release-preview.apk"
+          (cd "${GITHUB_WORKSPACE}/dist-android" && sha256sum *.apk > SHA256SUMS-android.txt)
+          ls -lh "${GITHUB_WORKSPACE}/dist-android/"
+      - name: Upload Android APKs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meshvault-android-apks
+          path: dist-android/
+          if-no-files-found: error
+      - name: Publish Android APKs to GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view preview-latest >/dev/null 2>&1; then
+            gh release create preview-latest \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "MeshVault Preview Builds (AppImage + APK + Browser Extension)" \
+              --notes "Automated zero-knowledge builds from CI (Linux AppImage, CLI, Chromium/Firefox MV3 extensions, and Android APK)." || sleep 3
+          fi
+          gh release upload preview-latest dist-android/* --clobber

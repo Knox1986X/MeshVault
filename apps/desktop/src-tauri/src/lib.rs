@@ -1,8 +1,19 @@
+pub mod browser_bridge;
+
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, atomic::Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+pub use browser_bridge::run_browser_stdio_host;
+use browser_bridge::{
+    BrowserBridgeState, BrowserBridgeStatusDto, resolve_browser_host_executable,
+    spawn_desktop_browser_socket,
+};
 use meshvault_crypto::{
     keys::{Argon2Params, generate_secure_password},
     p2p_handshake::compute_sas_digits,
@@ -15,6 +26,7 @@ use meshvault_sync::{
 };
 use meshvault_vault::{
     audit::VaultAuditReport,
+    browser_bridge::{BrowserHostInstallReport, install_native_messaging_hosts},
     crdt::{LwwField, MediaKind, SecretEntry, SecretItemKind, UriMatchMode, UriRule, VaultNode},
     store::{EnrolledDevice, VaultSession},
     totp::TotpConfig,
@@ -34,6 +46,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub clipboard_guard: Arc<StdMutex<u64>>,
     pub p2p_listener: Arc<StdMutex<Option<P2pListenerHandle>>>,
+    pub browser_bridge: Arc<BrowserBridgeState>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,6 +73,8 @@ pub struct SecretDto {
     pub totp_remaining: Option<u64>,
     pub ssh_public_openssh: Option<String>,
     pub passkey_rp_id: Option<String>,
+    pub passkey_credential_id: Option<String>,
+    pub passkey_sign_count: Option<u32>,
     pub notes: String,
     pub tags: Vec<String>,
     pub favorite: bool,
@@ -265,6 +280,12 @@ async fn list_secrets(state: State<'_, AppState>) -> Result<Vec<SecretDto>, Stri
                 totp_remaining: totp.map(|t| t.remaining_seconds),
                 ssh_public_openssh: s.ssh_public_openssh.value.clone(),
                 passkey_rp_id: s.passkey_rp_id.value.clone(),
+                passkey_credential_id: s.passkey_credential_id.value.clone(),
+                passkey_sign_count: if s.kind == SecretItemKind::Passkey {
+                    Some(s.passkey_sign_count.value)
+                } else {
+                    None
+                },
                 notes: s.notes.value.clone(),
                 tags: s.tags.value.clone(),
                 favorite: s.favorite.value,
@@ -473,6 +494,203 @@ async fn ingest_media_file(
     })
     .map_err(|e| e.to_string())?;
     Ok(asset_id.to_string())
+}
+
+#[tauri::command]
+async fn ingest_media_bytes(
+    state: State<'_, AppState>,
+    name: String,
+    mime_type: String,
+    bytes_b64: String,
+    album: String,
+) -> Result<String, String> {
+    let bytes = STANDARD
+        .decode(bytes_b64.trim())
+        .map_err(|e| format!("invalid base64 payload: {e}"))?;
+    let mime = if mime_type.trim().is_empty() {
+        "application/octet-stream".to_string()
+    } else {
+        mime_type
+    };
+    let mut sess_guard = state.session.lock().await;
+    let sess = sess_guard.as_mut().ok_or("Vault is locked")?;
+    let router = state.router.read().await;
+    let asset_id = Uuid::new_v4();
+    let tier = if bytes.len() > 512 * 1024 {
+        StorageTier::Cold
+    } else {
+        StorageTier::Hot
+    };
+    let meta = router
+        .ingest_media(sess, asset_id, &mime, &bytes, None, tier)
+        .await
+        .map_err(|e| e.to_string())?;
+    let ts = sess.next_timestamp();
+    let kind = if mime.starts_with("video/") {
+        MediaKind::Video
+    } else if mime.starts_with("image/") {
+        MediaKind::Photo
+    } else {
+        MediaKind::Document
+    };
+    sess.upsert_node(VaultNode {
+        id: asset_id,
+        kind,
+        name: LwwField::new(name, ts),
+        parent_id: None,
+        parent_ts: ts,
+        albums: LwwField::new(vec![album], ts),
+        media: LwwField::new(Some(meta), ts),
+        deleted: LwwField::new(false, ts),
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(asset_id.to_string())
+}
+
+#[tauri::command]
+async fn delete_secret(state: State<'_, AppState>, entry_id: String) -> Result<(), String> {
+    let uuid = Uuid::parse_str(&entry_id).map_err(|e| e.to_string())?;
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    sess.delete_secret(uuid).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn generate_ssh_key(
+    state: State<'_, AppState>,
+    title: String,
+    username: String,
+) -> Result<String, String> {
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let (_, pubkey) = sess
+        .generate_and_save_ssh_key(title, username)
+        .map_err(|e| e.to_string())?;
+    Ok(pubkey)
+}
+
+#[tauri::command]
+async fn create_passkey_cmd(
+    state: State<'_, AppState>,
+    rp_id: String,
+    rp_name: String,
+    username: String,
+) -> Result<String, String> {
+    let clean_rp = rp_id.trim().to_ascii_lowercase();
+    if clean_rp.is_empty() {
+        return Err("rp_id is required".into());
+    }
+    let origin = format!("https://{clean_rp}");
+    let challenge_bytes =
+        meshvault_crypto::keys::random_bytes::<32>().map_err(|e| e.to_string())?;
+    let challenge = URL_SAFE_NO_PAD.encode(challenge_bytes);
+    let user_id_bytes =
+        meshvault_crypto::keys::random_bytes::<16>().map_err(|e| e.to_string())?;
+    let user_id = URL_SAFE_NO_PAD.encode(user_id_bytes);
+    let display_rp = if rp_name.trim().is_empty() {
+        clean_rp.clone()
+    } else {
+        rp_name
+    };
+    let req_json = serde_json::json!({
+        "rp": { "id": clean_rp, "name": display_rp },
+        "user": { "id": user_id, "name": username, "displayName": username },
+        "challenge": challenge,
+        "pubKeyCredParams": [{ "type": "public-key", "alg": -7 }]
+    })
+    .to_string();
+
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let (id, _) = sess
+        .register_webauthn_passkey(&req_json, &origin, None)
+        .map_err(|e| e.to_string())?;
+    Ok(id.to_string())
+}
+
+#[tauri::command]
+async fn test_passkey_assertion_cmd(
+    state: State<'_, AppState>,
+    secret_id: String,
+) -> Result<String, String> {
+    let uuid = Uuid::parse_str(&secret_id).map_err(|e| e.to_string())?;
+    let mut guard = state.session.lock().await;
+    let sess = guard.as_mut().ok_or("Vault is locked")?;
+    let rp_id = sess
+        .state
+        .secrets
+        .get(&uuid)
+        .and_then(|s| s.passkey_rp_id.value.clone())
+        .ok_or_else(|| "Passkey missing RP ID".to_string())?;
+    let origin = format!("https://{rp_id}");
+    let challenge_bytes =
+        meshvault_crypto::keys::random_bytes::<32>().map_err(|e| e.to_string())?;
+    let challenge = URL_SAFE_NO_PAD.encode(challenge_bytes);
+    let req_json = serde_json::json!({
+        "challenge": challenge,
+        "rpId": rp_id,
+    })
+    .to_string();
+    let (_, auth_json) = sess
+        .authenticate_webauthn_passkey(Some(uuid), &req_json, &origin, None)
+        .map_err(|e| e.to_string())?;
+    Ok(auth_json)
+}
+
+#[tauri::command]
+async fn browser_bridge_status(
+    state: State<'_, AppState>,
+) -> Result<BrowserBridgeStatusDto, String> {
+    Ok(state.browser_bridge.snapshot())
+}
+
+#[tauri::command]
+async fn set_browser_bridge_enabled(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<BrowserBridgeStatusDto, String> {
+    state.browser_bridge.enabled.store(enabled, Ordering::Relaxed);
+    Ok(state.browser_bridge.snapshot())
+}
+
+#[tauri::command]
+async fn install_browser_hosts(
+    chromium_extension_ids: Vec<String>,
+    firefox_extension_id: Option<String>,
+) -> Result<BrowserHostInstallReport, String> {
+    let exe = resolve_browser_host_executable();
+    install_native_messaging_hosts(
+        &exe,
+        &chromium_extension_ids,
+        firefox_extension_id.as_deref(),
+        None,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn detect_local_ips() -> Result<Vec<String>, String> {
+    let mut ips = Vec::new();
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0")
+        && sock.connect("192.0.2.1:80").is_ok()
+        && let Ok(addr) = sock.local_addr()
+        && !addr.ip().is_loopback()
+    {
+        ips.push(addr.ip().to_string());
+    }
+    if let Ok(out) = Command::new("hostname").arg("-I").output()
+        && out.status.success()
+    {
+        for tok in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            if tok.contains('.') && !tok.starts_with("127.") && !ips.iter().any(|x| x == tok) {
+                ips.push(tok.to_string());
+            }
+        }
+    }
+    if ips.is_empty() {
+        ips.push("127.0.0.1".into());
+    }
+    Ok(ips)
 }
 
 #[tauri::command]
@@ -727,8 +945,11 @@ pub fn run() {
     let router_arc: Arc<RwLock<MeshRouter>> =
         Arc::new(RwLock::new(MeshRouter::new(ReplicationPolicy::MirrorAll)));
 
+    let browser_bridge_arc = Arc::new(BrowserBridgeState::new());
     let stream_session = Arc::clone(&session_arc);
     let stream_router = Arc::clone(&router_arc);
+    let setup_session = Arc::clone(&session_arc);
+    let setup_bridge = Arc::clone(&browser_bridge_arc);
 
     tauri::Builder::default()
         .setup(move |app| {
@@ -743,12 +964,14 @@ pub fn run() {
                     r.write().await.add_backend(Arc::new(local));
                 });
             }
+            spawn_desktop_browser_socket(setup_session, Arc::clone(&setup_bridge));
             app.manage(AppState {
                 session: Arc::clone(&session_arc),
                 router: Arc::clone(&router_arc),
                 data_dir,
                 clipboard_guard: Arc::new(StdMutex::new(0)),
                 p2p_listener: Arc::new(StdMutex::new(None)),
+                browser_bridge: setup_bridge,
             });
             Ok(())
         })
@@ -849,9 +1072,14 @@ pub fn run() {
             reveal_password,
             copy_secret_wayland,
             upsert_login,
+            delete_secret,
+            generate_ssh_key,
+            create_passkey_cmd,
+            test_passkey_assertion_cmd,
             run_audit,
             list_media,
             ingest_media_file,
+            ingest_media_bytes,
             register_backend,
             sync_mesh,
             backend_health,
@@ -860,6 +1088,10 @@ pub fn run() {
             stop_p2p_listener_cmd,
             compute_p2p_sas_cmd,
             enroll_and_sync_p2p_peer,
+            browser_bridge_status,
+            set_browser_bridge_enabled,
+            install_browser_hosts,
+            detect_local_ips,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MeshVault Tauri desktop application");

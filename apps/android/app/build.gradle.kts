@@ -20,6 +20,18 @@ android {
         }
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("MESHVAULT_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("MESHVAULT_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("MESHVAULT_KEY_ALIAS") ?: "meshvault"
+                keyPassword = System.getenv("MESHVAULT_KEY_PASS") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -28,6 +40,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfigs.findByName("release")?.let {
+                signingConfig = it
+            }
         }
     }
 

@@ -97,25 +97,69 @@ struct CollectedClientData<'a> {
     cross_origin: bool,
 }
 
-fn origin_host(origin: &str) -> String {
-    let stripped = origin
+pub fn origin_host(origin: &str) -> String {
+    let trimmed = origin.trim();
+    let stripped = trimmed
         .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-        .unwrap_or(origin);
-    stripped
-        .split('/')
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let authority = stripped.split(['/', '?', '#']).next().unwrap_or("");
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    } else {
+        authority
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    }
+}
+
+/// Enforce WebAuthn Relying Party ID scoping against caller origin.
+/// Android `android:apk-key-hash:...` origins are already verified by OS Credential Manager.
+pub fn origin_matches_rp_id(origin: &str, rp_id: &str) -> bool {
+    let trimmed = origin.trim();
+    if trimmed.starts_with("android:apk-key-hash:") && trimmed.len() > "android:apk-key-hash:".len()
+    {
+        return !rp_id.trim().is_empty();
+    }
+
+    let rp = rp_id.trim().trim_end_matches('.').to_ascii_lowercase();
+    if rp.is_empty() || rp.contains('/') || rp.contains(':') {
+        return false;
+    }
+
+    let is_https = trimmed.starts_with("https://");
+    let host = origin_host(trimmed).trim_end_matches('.').to_string();
+    if host.is_empty() {
+        return false;
+    }
+    let is_loopback_http =
+        trimmed.starts_with("http://") && (host == "localhost" || host == "127.0.0.1");
+    if !is_https && !is_loopback_http {
+        return false;
+    }
+
+    if host == rp {
+        return true;
+    }
+
+    // Subdomain matching only applies to DNS hostnames, never bare IPv4/IPv6 addresses.
+    if host.parse::<std::net::IpAddr>().is_ok() || rp.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+
+    host.ends_with(&format!(".{rp}"))
 }
 
 fn generate_p256_signing_key() -> Result<SigningKey> {
     loop {
         let raw = Zeroizing::new(random_bytes::<32>()?);
-        if let Ok(sk) = SigningKey::from_slice(&*raw) {
+        if let Ok(sk) = SigningKey::from_slice(raw.as_slice()) {
             return Ok(sk);
         }
     }
@@ -222,10 +266,8 @@ pub fn create_passkey_registration(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| origin_host(origin))
         .to_ascii_lowercase();
-    if rp_id.is_empty() {
-        return Err(CryptoError::MalformedEnvelope(
-            "missing rp.id for WebAuthn passkey".into(),
-        ));
+    if rp_id.is_empty() || !origin_matches_rp_id(origin, &rp_id) {
+        return Err(CryptoError::AuthFailed);
     }
     let rp_name = opts
         .rp
@@ -328,6 +370,10 @@ pub fn sign_passkey_assertion(
         return Err(CryptoError::MalformedEnvelope(
             "missing WebAuthn challenge".into(),
         ));
+    }
+
+    if !origin_matches_rp_id(origin, rp_id_stored) {
+        return Err(CryptoError::AuthFailed);
     }
 
     if let Some(req_rp_id) = opts.rp_id.as_deref().filter(|s| !s.trim().is_empty())
@@ -546,5 +592,34 @@ mod tests {
             )
             .is_err()
         );
+
+        // Anti-phishing: reject spoofed origin claiming legitimate rpId
+        assert!(
+            sign_passkey_assertion(
+                &get_req,
+                "https://evil-phish.com",
+                None,
+                &created.rp_id,
+                &created.credential_id_b64u,
+                &created.user_handle_b64u,
+                &created.private_key_hex,
+                2,
+            )
+            .is_err()
+        );
+
+        // Subdomain binding: https://gist.github.com may authenticate rpId = github.com
+        let sub_assert = sign_passkey_assertion(
+            &get_req,
+            "https://gist.github.com",
+            None,
+            &created.rp_id,
+            &created.credential_id_b64u,
+            &created.user_handle_b64u,
+            &created.private_key_hex,
+            2,
+        )
+        .unwrap();
+        assert_eq!(sub_assert.new_sign_count, 3);
     }
 }

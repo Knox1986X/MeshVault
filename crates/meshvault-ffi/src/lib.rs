@@ -1,11 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex};
 
-use meshvault_crypto::{
-    keys::{Argon2Params, generate_secure_password},
-    passkey::{
-        create_passkey_registration, extract_excluded_credential_ids, sign_passkey_assertion,
-    },
-};
+use meshvault_crypto::keys::{Argon2Params, generate_secure_password};
 use meshvault_sync::{
     DropboxBackend, DropboxConfig, GoogleDriveBackend, GoogleDriveConfig, LocalFsBackend,
     MeshRouter, P2pListenerHandle, ReplicationPolicy, S3Backend, S3Config, StorageTier,
@@ -881,69 +876,15 @@ impl MeshVaultHandle {
         origin: String,
         client_data_hash: Option<Vec<u8>>,
     ) -> Result<FfiPasskeyCreateResult, FfiError> {
-        let excluded = extract_excluded_credential_ids(&request_json)
-            .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
-        let created =
-            create_passkey_registration(&request_json, &origin, client_data_hash.as_deref())
-                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
-
         self.runtime.block_on(async {
             let mut guard = self.session.lock().await;
             let sess = guard.as_mut().ok_or(FfiError::Locked)?;
-            if !excluded.is_empty() {
-                let conflict = sess.state.active_secrets().into_iter().any(|s| {
-                    s.kind == SecretItemKind::Passkey
-                        && s.passkey_rp_id
-                            .value
-                            .as_deref()
-                            .is_some_and(|rp| rp.eq_ignore_ascii_case(&created.rp_id))
-                        && s.passkey_credential_id
-                            .value
-                            .as_deref()
-                            .is_some_and(|cid| excluded.iter().any(|ex| ex == cid))
-                });
-                if conflict {
-                    return Err(FfiError::InvalidInput {
-                        msg: "Passkey already registered for this relying party".into(),
-                    });
-                }
-            }
-
-            let secret_id = Uuid::new_v4();
-            let ts = sess.next_timestamp();
-            let uris = vec![UriRule {
-                uri: format!("https://{}", created.rp_id),
-                match_mode: UriMatchMode::BaseDomain,
-            }];
-            let mut entry = SecretEntry::new_login(
-                secret_id,
-                created.rp_name.clone(),
-                created.username.clone(),
-                String::new(),
-                uris,
-                ts,
-            );
-            entry.kind = SecretItemKind::Passkey;
-            entry.passkey_rp_id = LwwField::new(Some(created.rp_id.clone()), ts);
-            entry.passkey_credential_id =
-                LwwField::new(Some(created.credential_id_b64u.clone()), ts);
-            entry.passkey_user_handle = LwwField::new(Some(created.user_handle_b64u.clone()), ts);
-            entry.passkey_private_key_hex = LwwField::new(Some(created.private_key_hex), ts);
-            entry.passkey_sign_count = LwwField::new(0, ts);
-            entry.notes = LwwField::new(
-                format!(
-                    "WebAuthn ES256 Passkey (SPKI: {})",
-                    created.public_key_spki_b64u
-                ),
-                ts,
-            );
-
-            sess.upsert_secret(entry)
+            let (secret_id, registration_response_json) = sess
+                .register_webauthn_passkey(&request_json, &origin, client_data_hash.as_deref())
                 .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
-
             Ok(FfiPasskeyCreateResult {
                 secret_id: secret_id.to_string(),
-                registration_response_json: created.registration_response_json,
+                registration_response_json,
             })
         })
     }
@@ -960,61 +901,25 @@ impl MeshVaultHandle {
         self.runtime.block_on(async {
             let mut guard = self.session.lock().await;
             let sess = guard.as_mut().ok_or(FfiError::Locked)?;
-            let existing = sess
-                .state
-                .secrets
-                .get(&uuid)
-                .filter(|s| !s.deleted.value && s.kind == SecretItemKind::Passkey)
-                .ok_or_else(|| FfiError::InvalidInput {
-                    msg: "Passkey entry not found".into(),
-                })?
-                .clone();
-
-            let rp_id =
-                existing
-                    .passkey_rp_id
-                    .value
-                    .as_deref()
-                    .ok_or_else(|| FfiError::InvalidInput {
-                        msg: "Passkey missing RP ID".into(),
-                    })?;
-            let cred_id = existing
-                .passkey_credential_id
-                .value
-                .as_deref()
-                .ok_or_else(|| FfiError::InvalidInput {
-                    msg: "Passkey missing credential ID".into(),
+            let (_, authentication_response_json) = sess
+                .authenticate_webauthn_passkey(
+                    Some(uuid),
+                    &request_json,
+                    &origin,
+                    client_data_hash.as_deref(),
+                )
+                .map_err(|e| match e {
+                    meshvault_vault::VaultError::Crypto(
+                        meshvault_crypto::CryptoError::AuthFailed,
+                    ) => FfiError::BadCredentials,
+                    other => FfiError::InvalidInput {
+                        msg: other.to_string(),
+                    },
                 })?;
-            let user_handle = existing.passkey_user_handle.value.as_deref().unwrap_or("");
-            let priv_hex = existing
-                .passkey_private_key_hex
-                .value
-                .as_deref()
-                .ok_or_else(|| FfiError::InvalidInput {
-                    msg: "Passkey missing P-256 private key".into(),
-                })?;
-
-            let out = sign_passkey_assertion(
-                &request_json,
-                &origin,
-                client_data_hash.as_deref(),
-                rp_id,
-                cred_id,
-                user_handle,
-                priv_hex,
-                existing.passkey_sign_count.value,
-            )
-            .map_err(|_| FfiError::BadCredentials)?;
-
-            let ts = sess.next_timestamp();
-            let mut updated = existing;
-            updated.passkey_sign_count = LwwField::new(out.new_sign_count, ts);
-            sess.upsert_secret(updated)
-                .map_err(|e| FfiError::InvalidInput { msg: e.to_string() })?;
 
             Ok(FfiPasskeyAssertResult {
                 secret_id,
-                authentication_response_json: out.authentication_response_json,
+                authentication_response_json,
             })
         })
     }

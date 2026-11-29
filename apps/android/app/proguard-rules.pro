@@ -1,3 +1,9 @@
 -keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { *; }
 -keep class uniffi.meshvault_ffi.** { *; }
--keepclassmembers class * implements com.sun.jna.Structure { *; }
+-keep class ai.meshvault.passkey.** { *; }
+-keep class ai.meshvault.autofill.** { *; }
+-dontwarn java.awt.**
+-dontwarn javax.naming.**
+-dontwarn com.sun.jna.**

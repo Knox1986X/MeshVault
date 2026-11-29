@@ -4,6 +4,16 @@
 
 ---
 
+## 0. Быстрая установка готовых сборок с GitHub (без компиляции)
+
+Из раздела **GitHub Releases (`preview-latest`)** или **Actions → Artifacts** можно скачать готовые файлы:
+- **CachyOS / Linux Desktop**: `MeshVault-linux-x86_64.AppImage` (`chmod +x MeshVault-linux-x86_64.AppImage && ./MeshVault-linux-x86_64.AppImage`)
+- **CachyOS CLI**: `meshvault-linux-x86_64` (`install -Dm755 meshvault-linux-x86_64 ~/.local/bin/meshvault`)
+- **Android 14+**: `MeshVault-android-release-preview.apk` (или `MeshVault-android-debug.apk`)
+- **Браузерное расширение (MV3)**: `meshvault-browser-extension-chromium.zip` (Chrome / Chromium / Brave / Vivaldi) и `meshvault-browser-extension-firefox.zip` (Firefox / LibreWolf)
+
+---
+
 ## 1. CachyOS / Arch Linux
 
 ### 1.1 Установка зависимостей
@@ -80,6 +90,18 @@ export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/meshvault-ssh.sock"
 # 7. Ротация мастер-пароля без перешифровки медиа-чанков
 meshvault rotate-password --password "СТАРЫЙ" --new-password "НОВЫЙ"
 ```
+
+### 1.5 Браузерная интеграция (Chrome / Chromium / Brave / Firefox + WebAuthn Passkeys)
+1. **Загрузите расширение MV3** (`apps/browser-extension/` или `.zip` из GitHub):
+   - **Chrome / Chromium / Brave / Vivaldi**: откройте `chrome://extensions` → включите **Режим разработчика** → **Загрузить распакованное расширение** (укажите папку `apps/browser-extension` или распакованный `meshvault-browser-extension-chromium.zip`) → нажмите значок MeshVault и скопируйте **Extension ID**.
+   - **Firefox / LibreWolf**: откройте `about:debugging#/runtime/this-firefox` → **Загрузить временное дополнение** → выберите `apps/browser-extension/manifest.firefox.json` (или `meshvault-browser-extension-firefox.zip`; ID уже зафиксирован как `meshvault@meshvault.ai`).
+2. **Установите Native Messaging Host** одним из способов:
+   - Через **MeshVault Desktop** (работает даже из `.AppImage` без отдельной установки CLI): откройте вкладку **Browser & Passkeys**, вставьте ID расширения Chromium (или оставьте ID Firefox) и нажмите **Install Browser Native Messaging Hosts**.
+   - Или через CLI:
+     ```bash
+     meshvault browser install --chrome-id "<EXTENSION_ID_ИЗ_POPUP>"
+     ```
+3. **Использование**: пока `MeshVault Desktop` (или headless `meshvault browser serve --password "..."`) разблокирован, расширение безопасно подставляет логины/пароли/TOTP строго по совпадению домена и обрабатывает `navigator.credentials.create` / `.get` для аппаратно-совместимых **Passkeys (`ES256`)** прямо из вашего зашифрованного CRDT-сейфа.
 
 ---
 

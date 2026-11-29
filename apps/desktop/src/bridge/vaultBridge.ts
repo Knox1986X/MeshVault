@@ -3,9 +3,13 @@ import { estimateEntropyBits, generateTotpBase32 } from "../crypto/clientHelpers
 import type {
   AuditFinding,
   BackendHealth,
+  BrowserBridgeStatusDto,
+  BrowserEventDto,
+  BrowserHostInstallReport,
   MediaDto,
   P2pPairingInfoDto,
   P2pSyncReportDto,
+  RegisterBackendReq,
   SecretDto,
   SyncReport,
   UpsertLoginReq,
@@ -25,6 +29,10 @@ interface DemoSecretRecord {
   password: string;
   uris: string[];
   totp_secret: string | null;
+  ssh_public_openssh: string | null;
+  passkey_rp_id: string | null;
+  passkey_credential_id: string | null;
+  passkey_sign_count: number | null;
   notes: string;
   tags: string[];
   favorite: boolean;
@@ -41,6 +49,23 @@ class BrowserPreviewState {
   vaultId = "7b9c1f2e-3a4b-5c6d-8e9f-0a1b2c3d4e5f";
   deviceName = "CachyOS-Workstation";
   masterPassword = "demo";
+  browserBridgeEnabled = true;
+  browserEvents: BrowserEventDto[] = [
+    {
+      timestamp_ms: Date.now() - 45_000,
+      action: "passkey_get",
+      origin: "https://github.com",
+      ok: true,
+      detail: "ES256 WebAuthn assertion signed (signCount=2)",
+    },
+    {
+      timestamp_ms: Date.now() - 120_000,
+      action: "fill_credentials",
+      origin: "https://account.proton.me",
+      ok: true,
+      detail: "Filled login + live TOTP",
+    },
+  ];
   secrets: DemoSecretRecord[] = [
     {
       id: "e1a2b3c4-1111-4444-8888-000000000001",
@@ -50,10 +75,31 @@ class BrowserPreviewState {
       password: "K9#mP!vR8xLq2@zW7nB4cX",
       uris: ["https://github.com"],
       totp_secret: "JBSWY3DPEHPK3PXP",
+      ssh_public_openssh: null,
+      passkey_rp_id: null,
+      passkey_credential_id: null,
+      passkey_sign_count: null,
       notes: "Hardware FIDO2 + TOTP backup; SSH Ed25519 agent linked",
       tags: ["dev", "2fa"],
       favorite: true,
       updated_at_ms: Date.now() - 180_000,
+    },
+    {
+      id: "e1a2b3c4-1111-4444-8888-000000000005",
+      kind: "Passkey",
+      title: "GitHub",
+      username: "knox@meshvault.dev",
+      password: "",
+      uris: ["https://github.com"],
+      totp_secret: null,
+      ssh_public_openssh: null,
+      passkey_rp_id: "github.com",
+      passkey_credential_id: "MVPK_9xKp2mN8qR4vW7zL1cB5tY",
+      passkey_sign_count: 2,
+      notes: "WebAuthn ES256 Passkey (COSE P-256, cross-synced via CRDT)",
+      tags: ["passkey", "webauthn"],
+      favorite: true,
+      updated_at_ms: Date.now() - 90_000,
     },
     {
       id: "e1a2b3c4-1111-4444-8888-000000000002",
@@ -63,6 +109,10 @@ class BrowserPreviewState {
       password: "V7$tQ9!nM3@pZ6kL2#wR8b",
       uris: ["https://account.proton.me"],
       totp_secret: "GEZDGNBVGY3TQOJQ",
+      ssh_public_openssh: null,
+      passkey_rp_id: null,
+      passkey_credential_id: null,
+      passkey_sign_count: null,
       notes: "Recovery phrase stored in cold pack",
       tags: ["email", "2fa"],
       favorite: true,
@@ -76,6 +126,11 @@ class BrowserPreviewState {
       password: "ssh-ed25519-in-memory-key",
       uris: ["ssh://homelab.local:22"],
       totp_secret: null,
+      ssh_public_openssh:
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMeshVaultDemoCachyOSEd25519PubKey01 Homelab",
+      passkey_rp_id: null,
+      passkey_credential_id: null,
+      passkey_sign_count: null,
       notes: "Served directly via SSH_AUTH_SOCK without ~/.ssh plaintext key",
       tags: ["ssh", "linux"],
       favorite: false,
@@ -89,6 +144,10 @@ class BrowserPreviewState {
       password: "password1234",
       uris: ["http://192.168.1.1"],
       totp_secret: null,
+      ssh_public_openssh: null,
+      passkey_rp_id: null,
+      passkey_credential_id: null,
+      passkey_sign_count: null,
       notes: "Flagged by offline auditor for weak password + HTTP URI",
       tags: ["network"],
       favorite: false,
@@ -254,6 +313,10 @@ export const vaultBridge = {
           has_totp: Boolean(s.totp_secret),
           totp_code: totp?.code ?? null,
           totp_remaining: totp?.remaining ?? null,
+          ssh_public_openssh: s.ssh_public_openssh,
+          passkey_rp_id: s.passkey_rp_id,
+          passkey_credential_id: s.passkey_credential_id,
+          passkey_sign_count: s.passkey_sign_count,
           notes: s.notes,
           tags: s.tags,
           favorite: s.favorite,
@@ -286,14 +349,19 @@ export const vaultBridge = {
       return invoke<string>("upsert_login", { req });
     }
     const id = req.id ?? crypto.randomUUID();
+    const existing = preview.secrets.find((s) => s.id === id);
     const rec: DemoSecretRecord = {
       id,
       kind: req.kind ?? "Login",
       title: req.title,
       username: req.username,
-      password: req.password,
+      password: req.password || existing?.password || "",
       uris: req.uri ? [req.uri] : [],
       totp_secret: req.totp_secret,
+      ssh_public_openssh: req.ssh_public_key ?? existing?.ssh_public_openssh ?? null,
+      passkey_rp_id: req.passkey_rp_id ?? existing?.passkey_rp_id ?? null,
+      passkey_credential_id: existing?.passkey_credential_id ?? null,
+      passkey_sign_count: existing?.passkey_sign_count ?? null,
       notes: req.notes,
       tags: req.tags,
       favorite: req.favorite,
@@ -306,6 +374,178 @@ export const vaultBridge = {
       preview.secrets.unshift(rec);
     }
     return id;
+  },
+
+  async deleteSecret(entryId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("delete_secret", { entryId });
+    }
+    preview.secrets = preview.secrets.filter((s) => s.id !== entryId);
+  },
+
+  async generateSshKey(title: string, username: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("generate_ssh_key", { title, username });
+    }
+    const pub = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${btoa(title).replace(/=/g, "")} ${title}`;
+    preview.secrets.unshift({
+      id: crypto.randomUUID(),
+      kind: "SshKey",
+      title,
+      username,
+      password: "",
+      uris: [],
+      totp_secret: null,
+      ssh_public_openssh: pub,
+      passkey_rp_id: null,
+      passkey_credential_id: null,
+      passkey_sign_count: null,
+      notes: "Ed25519 SSH key served by MeshVault SSH_AUTH_SOCK",
+      tags: ["ssh"],
+      favorite: false,
+      updated_at_ms: Date.now(),
+    });
+    return pub;
+  },
+
+  async createPasskey(rpId: string, rpName: string, username: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("create_passkey_cmd", { rpId, rpName, username });
+    }
+    const id = crypto.randomUUID();
+    const credId = `MVPK_${crypto.randomUUID().replace(/-/g, "").slice(0, 22)}`;
+    preview.secrets.unshift({
+      id,
+      kind: "Passkey",
+      title: rpName || rpId,
+      username,
+      password: "",
+      uris: [`https://${rpId}`],
+      totp_secret: null,
+      ssh_public_openssh: null,
+      passkey_rp_id: rpId.toLowerCase(),
+      passkey_credential_id: credId,
+      passkey_sign_count: 0,
+      notes: "WebAuthn ES256 Passkey (COSE P-256)",
+      tags: ["passkey", "webauthn"],
+      favorite: true,
+      updated_at_ms: Date.now(),
+    });
+    return id;
+  },
+
+  async testPasskeyAssertion(secretId: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("test_passkey_assertion_cmd", { secretId });
+    }
+    const found = preview.secrets.find((s) => s.id === secretId && s.kind === "Passkey");
+    if (!found) throw new Error("Passkey not found");
+    found.passkey_sign_count = (found.passkey_sign_count ?? 0) + 1;
+    preview.browserEvents.unshift({
+      timestamp_ms: Date.now(),
+      action: "passkey_get",
+      origin: `https://${found.passkey_rp_id}`,
+      ok: true,
+      detail: `ES256 signature verified (signCount=${found.passkey_sign_count})`,
+    });
+    return JSON.stringify({
+      id: found.passkey_credential_id,
+      type: "public-key",
+      response: { signCount: found.passkey_sign_count },
+    });
+  },
+
+  async browserBridgeStatus(): Promise<BrowserBridgeStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke<BrowserBridgeStatusDto>("browser_bridge_status");
+    }
+    return {
+      enabled: preview.browserBridgeEnabled,
+      socket_path: "/run/user/1000/meshvault-browser.sock",
+      socket_active: true,
+      recent_events: preview.browserEvents,
+    };
+  },
+
+  async setBrowserBridgeEnabled(enabled: boolean): Promise<BrowserBridgeStatusDto> {
+    if (isTauriRuntime()) {
+      return invoke<BrowserBridgeStatusDto>("set_browser_bridge_enabled", { enabled });
+    }
+    preview.browserBridgeEnabled = enabled;
+    return this.browserBridgeStatus();
+  },
+
+  async installBrowserHosts(
+    chromiumExtensionIds: string[],
+    firefoxExtensionId: string | null
+  ): Promise<BrowserHostInstallReport> {
+    if (isTauriRuntime()) {
+      return invoke<BrowserHostInstallReport>("install_browser_hosts", {
+        chromiumExtensionIds,
+        firefoxExtensionId,
+      });
+    }
+    return {
+      wrapper_script: "~/.local/share/meshvault/meshvault-nm-host",
+      installed_manifests: [
+        "~/.config/google-chrome/NativeMessagingHosts/ai.meshvault.host.json",
+        "~/.config/chromium/NativeMessagingHosts/ai.meshvault.host.json",
+        "~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/ai.meshvault.host.json",
+        "~/.mozilla/native-messaging-hosts/ai.meshvault.host.json",
+      ],
+    };
+  },
+
+  async ingestMediaBytes(
+    name: string,
+    mimeType: string,
+    bytesB64: string,
+    album = "Imported"
+  ): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("ingest_media_bytes", { name, mimeType, bytesB64, album });
+    }
+    const id = crypto.randomUUID();
+    preview.media.unshift({
+      id,
+      name,
+      kind: mimeType.startsWith("video/")
+        ? "Video"
+        : mimeType.startsWith("image/")
+          ? "Photo"
+          : "Document",
+      mime_type: mimeType || "application/octet-stream",
+      total_bytes: Math.floor((bytesB64.length * 3) / 4),
+      chunk_count: 1,
+      micro_thumb_b64: makeThumbSvg(`${name.slice(0, 16)} • FastCDC`, "#0f766e", "#1e3a8a"),
+      albums: [album],
+      stream_url: "",
+      tier: "Hot",
+      dedup_saved_bytes: 0,
+    });
+    return id;
+  },
+
+  async detectLocalIps(): Promise<string[]> {
+    if (isTauriRuntime()) {
+      return invoke<string[]>("detect_local_ips");
+    }
+    return ["192.168.1.50"];
+  },
+
+  async registerBackend(req: RegisterBackendReq): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>("register_backend", { req });
+    }
+    preview.backends.push({
+      backend_id: req.id,
+      provider: req.provider === "TeraBoxWebDav" ? "TeraBox" : req.provider,
+      ok: true,
+      latency_ms: 42,
+      free_bytes: 100_000_000_000,
+      message: `Connected ${req.provider}`,
+      tier: req.provider === "TeraBoxWebDav" ? "Cold" : "Hot + Cold",
+    });
   },
 
   async runAudit(): Promise<VaultAuditReport> {
@@ -413,22 +653,6 @@ export const vaultBridge = {
       merged_ops: 3,
       backend_errors: [],
     };
-  },
-
-  async addPreviewBackend(provider: BackendHealth["provider"], id: string, note: string) {
-    if (isTauriRuntime()) {
-      // Handled via register_backend form in native mode
-      return;
-    }
-    preview.backends.push({
-      backend_id: id,
-      provider,
-      ok: true,
-      latency_ms: 42,
-      free_bytes: 50_000_000_000,
-      message: note,
-      tier: provider === "TeraBox" ? "Cold" : "Hot + Cold",
-    });
   },
 
   async rotateMasterPassword(newPassword: string): Promise<void> {

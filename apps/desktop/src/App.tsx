@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode";
 import {
   Cloud,
   Copy,
-  Eye,
-  EyeOff,
+  Edit3,
+  Fingerprint,
+  Globe,
   HardDrive,
   Image as ImageIcon,
   KeyRound,
@@ -14,6 +16,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  Trash2,
+  Upload,
   Wand2,
 } from "lucide-react";
 import { isTauriRuntime, vaultBridge } from "./bridge/vaultBridge";
@@ -24,18 +28,22 @@ import {
 } from "./crypto/clientHelpers";
 import type {
   BackendHealth,
+  BrowserBridgeStatusDto,
   MediaDto,
   P2pPairingInfoDto,
+  RegisterBackendReq,
   SecretDto,
   VaultAuditReport,
   VaultStatusDto,
 } from "./types/vault";
 
-type Tab = "passwords" | "gallery" | "mesh" | "audit";
+type Tab = "passwords" | "browser" | "gallery" | "mesh" | "audit";
+type SecretFilter = "All" | "Login" | "Passkey" | "SshKey" | "SecureNote";
 
 export function App() {
   const [status, setStatus] = useState<VaultStatusDto | null>(null);
   const [tab, setTab] = useState<Tab>("passwords");
+  const [secretFilter, setSecretFilter] = useState<SecretFilter>("All");
   const [masterPw, setMasterPw] = useState("");
   const [deviceName, setDeviceName] = useState("CachyOS-Desktop");
   const [createMode, setCreateMode] = useState(false);
@@ -46,13 +54,16 @@ export function App() {
   const [media, setMedia] = useState<MediaDto[]>([]);
   const [backends, setBackends] = useState<BackendHealth[]>([]);
   const [audit, setAudit] = useState<VaultAuditReport | null>(null);
+  const [browserStatus, setBrowserStatus] = useState<BrowserBridgeStatusDto | null>(null);
   const [query, setQuery] = useState("");
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [selectedMedia, setSelectedMedia] = useState<MediaDto | null>(null);
   const [seekOffsetMb, setSeekOffsetMb] = useState(0);
 
+  // Add / Edit Secret modal state
   const [showAddLogin, setShowAddLogin] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [newKind, setNewKind] = useState<"Login" | "SshKey" | "Passkey" | "SecureNote">("Login");
   const [newTitle, setNewTitle] = useState("");
   const [newUser, setNewUser] = useState("");
@@ -61,27 +72,64 @@ export function App() {
   const [newTotp, setNewTotp] = useState("");
   const [newNotes, setNewNotes] = useState("");
 
+  // Quick SSH Key modal
+  const [showSshModal, setShowSshModal] = useState(false);
+  const [sshTitle, setSshTitle] = useState("CachyOS-GitHub");
+  const [sshUser, setSshUser] = useState("git");
+
+  // Browser Host Installer & Passkey Studio
+  const [chromeExtIds, setChromeExtIds] = useState("");
+  const [firefoxExtId, setFirefoxExtId] = useState("meshvault@meshvault.ai");
+  const [installedPaths, setInstalledPaths] = useState<string[]>([]);
+  const [pkRpId, setPkRpId] = useState("webauthn.io");
+  const [pkRpName, setPkRpName] = useState("WebAuthn Demo");
+  const [pkUser, setPkUser] = useState("knox@meshvault.ai");
+
+  // P2P & Cloud
+  const [localIps, setLocalIps] = useState<string[]>(["192.168.1.50"]);
+  const [selectedIp, setSelectedIp] = useState("192.168.1.50");
   const [p2pInfo, setP2pInfo] = useState<P2pPairingInfoDto | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [p2pListening, setP2pListening] = useState(false);
   const [peerUriInput, setPeerUriInput] = useState("");
   const [peerSasCode, setPeerSasCode] = useState<string | null>(null);
   const [rotatePwInput, setRotatePwInput] = useState("");
 
+  const [showCloudModal, setShowCloudModal] = useState(false);
+  const [cloudProvider, setCloudProvider] = useState<
+    "GoogleDrive" | "Dropbox" | "WebDav" | "S3" | "TeraBoxWebDav" | "LocalFs"
+  >("WebDav");
+  const [cloudId, setCloudId] = useState("nextcloud_primary");
+  const [cloudUrl, setCloudUrl] = useState("https://cloud.example.com/remote.php/dav/files/user");
+  const [cloudUser, setCloudUser] = useState("");
+  const [cloudSecret, setCloudSecret] = useState("");
+  const [cloudBucket, setCloudBucket] = useState("meshvault");
+  const [cloudRegion, setCloudRegion] = useState("us-east-1");
+  const [cloudPath, setCloudPath] = useState("/MeshVault");
+
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+
   const notify = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 4000);
+    window.setTimeout(() => setToast(null), 4200);
   };
 
-  const refreshAll = async () => {
+  const refreshAll = async (ipOverride?: string) => {
     const st = await vaultBridge.status();
     setStatus(st);
     if (st.unlocked) {
-      const [sec, med, bhs, aud, p2p] = await Promise.all([
+      const ips = await vaultBridge.detectLocalIps();
+      setLocalIps(ips);
+      const activeIp = ipOverride ?? (ips.includes(selectedIp) ? selectedIp : ips[0]);
+      setSelectedIp(activeIp);
+
+      const [sec, med, bhs, aud, p2p, bstat] = await Promise.all([
         vaultBridge.listSecrets(),
         vaultBridge.listMedia(),
         vaultBridge.backendHealth(),
         vaultBridge.runAudit(),
-        vaultBridge.p2pPairingInfo(),
+        vaultBridge.p2pPairingInfo(activeIp),
+        vaultBridge.browserBridgeStatus(),
       ]);
       setSecrets(sec);
       setMedia(med);
@@ -89,6 +137,7 @@ export function App() {
       setAudit(aud);
       setP2pInfo(p2p);
       setP2pListening(Boolean(st.p2p_port));
+      setBrowserStatus(bstat);
     }
   };
 
@@ -96,12 +145,35 @@ export function App() {
     void refreshAll();
   }, []);
 
-  // Refresh live TOTP codes every 2 seconds while unlocked
+  // Render scannable QR code whenever P2P pairing URI changes
+  useEffect(() => {
+    if (!p2pInfo?.pairing_uri) {
+      setQrDataUrl("");
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(p2pInfo.pairing_uri, {
+      width: 184,
+      margin: 1,
+      color: { dark: "#090d14", light: "#ffffff" },
+    }).then((url) => {
+      if (!cancelled) setQrDataUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [p2pInfo?.pairing_uri]);
+
+  // Refresh live TOTP codes & browser telemetry every 2 seconds while unlocked
   useEffect(() => {
     if (!status?.unlocked) return;
     const id = window.setInterval(async () => {
-      const sec = await vaultBridge.listSecrets();
+      const [sec, bstat] = await Promise.all([
+        vaultBridge.listSecrets(),
+        vaultBridge.browserBridgeStatus(),
+      ]);
       setSecrets(sec);
+      setBrowserStatus(bstat);
     }, 2000);
     return () => window.clearInterval(id);
   }, [status?.unlocked]);
@@ -136,6 +208,13 @@ export function App() {
     setRevealed((prev) => ({ ...prev, [id]: pw }));
   };
 
+  const handleCopyText = async (text: string, label: string) => {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+    }
+    notify(`Copied ${label} to clipboard`);
+  };
+
   const handleCopySecret = async (id: string, title: string) => {
     await vaultBridge.copySecretWithAutoClear(id, 25);
     notify(
@@ -145,10 +224,39 @@ export function App() {
     );
   };
 
+  const openEditModal = async (item: SecretDto) => {
+    const pw = item.has_password ? await vaultBridge.revealPassword(item.id) : "";
+    setEditId(item.id);
+    setNewKind(
+      item.kind === "SshKey" || item.kind === "Passkey" || item.kind === "SecureNote"
+        ? item.kind
+        : "Login"
+    );
+    setNewTitle(item.title);
+    setNewUser(item.username);
+    setNewPass(pw);
+    setNewUri(item.uris[0] ?? "");
+    setNewTotp("");
+    setNewNotes(item.notes);
+    setShowAddLogin(true);
+  };
+
+  const openNewModal = () => {
+    setEditId(null);
+    setNewKind("Login");
+    setNewTitle("");
+    setNewUser("");
+    setNewPass(generateSecurePassword(22, true));
+    setNewUri("");
+    setNewTotp("");
+    setNewNotes("");
+    setShowAddLogin(true);
+  };
+
   const handleSaveLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     await vaultBridge.upsertLogin({
-      id: null,
+      id: editId,
       kind: newKind,
       title: newTitle,
       username: newUser,
@@ -160,15 +268,137 @@ export function App() {
       favorite: false,
     });
     setShowAddLogin(false);
-    setNewKind("Login");
-    setNewTitle("");
-    setNewUser("");
-    setNewPass(generateSecurePassword(22, true));
-    setNewUri("");
-    setNewTotp("");
-    setNewNotes("");
+    setEditId(null);
     await refreshAll();
     notify(`Saved CRDT-merged ${newKind} & updated encrypted snapshot queue`);
+  };
+
+  const handleDeleteSecret = async (item: SecretDto) => {
+    await vaultBridge.deleteSecret(item.id);
+    await refreshAll();
+    notify(`Tombstoned '${item.title}' via CRDT`);
+  };
+
+  const handleGenerateSshKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pub = await vaultBridge.generateSshKey(sshTitle, sshUser);
+    setShowSshModal(false);
+    await refreshAll();
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(pub);
+    }
+    notify(`Generated Ed25519 SSH key '${sshTitle}' & copied public key`);
+  };
+
+  const handleCreatePasskey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await vaultBridge.createPasskey(pkRpId, pkRpName, pkUser);
+      await refreshAll();
+      notify(`Created ES256 WebAuthn Passkey for ${pkRpId}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTestPasskeyAssert = async (item: SecretDto) => {
+    try {
+      await vaultBridge.testPasskeyAssertion(item.id);
+      await refreshAll();
+      notify(`Signed ES256 WebAuthn assertion for ${item.passkey_rp_id} (+signCount)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleInstallBrowserHosts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ids = chromeExtIds
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const rep = await vaultBridge.installBrowserHosts(ids, firefoxExtId || null);
+    setInstalledPaths(rep.installed_manifests);
+    notify(`Installed ${rep.installed_manifests.length} Browser Native Messaging manifests`);
+  };
+
+  const handleMediaFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) {
+        bin += String.fromCharCode(bytes[i]);
+      }
+      await vaultBridge.ingestMediaBytes(
+        file.name,
+        file.type || "application/octet-stream",
+        btoa(bin),
+        "Desktop Import"
+      );
+    }
+    e.target.value = "";
+    await refreshAll();
+    notify(`Encrypted & chunked ${files.length} file(s) via FastCDC`);
+  };
+
+  const handleRegisterBackend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    let req: RegisterBackendReq;
+    if (cloudProvider === "LocalFs") {
+      req = { provider: "LocalFs", id: cloudId, root_dir: cloudPath };
+    } else if (cloudProvider === "GoogleDrive") {
+      req = {
+        provider: "GoogleDrive",
+        id: cloudId,
+        client_id: cloudUser,
+        refresh_token: cloudSecret,
+        use_app_data_folder: true,
+      };
+    } else if (cloudProvider === "Dropbox") {
+      req = {
+        provider: "Dropbox",
+        id: cloudId,
+        client_id: cloudUser,
+        refresh_token: cloudSecret,
+        base_path: cloudPath || "/MeshVault",
+      };
+    } else if (cloudProvider === "S3") {
+      req = {
+        provider: "S3",
+        id: cloudId,
+        endpoint: cloudUrl,
+        region: cloudRegion,
+        bucket: cloudBucket,
+        prefix: cloudPath.replace(/^\/+/, ""),
+        access_key_id: cloudUser,
+        secret_access_key: cloudSecret,
+      };
+    } else if (cloudProvider === "TeraBoxWebDav") {
+      req = {
+        provider: "TeraBoxWebDav",
+        id: cloudId,
+        base_url: cloudUrl,
+        username: cloudUser,
+        password: cloudSecret,
+        root_path: cloudPath || "/MeshVault",
+      };
+    } else {
+      req = {
+        provider: "WebDav",
+        id: cloudId,
+        base_url: cloudUrl,
+        username: cloudUser,
+        password: cloudSecret,
+        root_path: cloudPath || "/MeshVault",
+      };
+    }
+    await vaultBridge.registerBackend(req);
+    setShowCloudModal(false);
+    await refreshAll();
+    notify(`Connected storage backend '${cloudId}' (${cloudProvider})`);
   };
 
   const handleToggleP2p = async () => {
@@ -179,7 +409,7 @@ export function App() {
     } else {
       const port = await vaultBridge.startP2pListener(47890);
       setP2pListening(true);
-      const info = await vaultBridge.p2pPairingInfo();
+      const info = await vaultBridge.p2pPairingInfo(selectedIp);
       setP2pInfo(info);
       notify(`P2P LAN listener active on 0.0.0.0:${port} (X25519 + Ed25519 + XChaCha20)`);
     }
@@ -234,17 +464,22 @@ export function App() {
     );
   };
 
+  const passkeys = useMemo(() => secrets.filter((s) => s.kind === "Passkey"), [secrets]);
+
   const filteredSecrets = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return secrets;
-    return secrets.filter(
-      (s) =>
+    return secrets.filter((s) => {
+      if (secretFilter !== "All" && s.kind !== secretFilter) return false;
+      if (!q) return true;
+      return (
         s.title.toLowerCase().includes(q) ||
         s.username.toLowerCase().includes(q) ||
+        (s.passkey_rp_id ?? "").toLowerCase().includes(q) ||
         s.uris.some((u) => u.toLowerCase().includes(q)) ||
         s.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  }, [secrets, query]);
+      );
+    });
+  }, [secrets, query, secretFilter]);
 
   const filteredMedia = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -324,8 +559,8 @@ export function App() {
 
           <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
             {isTauriRuntime()
-              ? "Tauri v2 Hardened Runtime: Secrets remain inside zeroized Rust memory."
-              : "Browser Preview Mode: Interactive UI & WebCrypto TOTP/Audit preview. Compile with Cargo/Tauri on CachyOS for native FUSE3, Argon2id & wl-copy."}
+              ? "Tauri v2 Hardened Runtime: Browser IPC bridge & Passkey ES256 signer arm on unlock."
+              : "Browser Preview Mode: Interactive UI & WebCrypto TOTP/Audit preview. Install .AppImage or compile on CachyOS for native FUSE3, Browser Native Messaging & wl-copy."}
           </div>
         </form>
       </div>
@@ -354,6 +589,18 @@ export function App() {
               <KeyRound size={17} /> Passwords & Keys
             </span>
             <span className="badge">{secrets.length}</span>
+          </button>
+
+          <button
+            className={`nav-btn ${tab === "browser" ? "active" : ""}`}
+            onClick={() => setTab("browser")}
+          >
+            <span className="nav-btn-left">
+              <Globe size={17} /> Browser & Passkeys
+            </span>
+            <span className={`badge ${browserStatus?.enabled ? "ok" : "warn"}`}>
+              {passkeys.length} PK
+            </span>
           </button>
 
           <button
@@ -399,13 +646,13 @@ export function App() {
 
         <div className="sidebar-footer">
           <div className="card" style={{ padding: 12, fontSize: 12 }}>
-            <div style={{ color: "var(--muted)", marginBottom: 4 }}>Crypto Envelope</div>
+            <div style={{ color: "var(--muted)", marginBottom: 4 }}>Crypto & IPC</div>
             <div className="mono" style={{ fontSize: 11 }}>
               Argon2id → HKDF-512
               <br />
               XChaCha20-Poly1305
               <br />
-              FastCDC + Keyed BLAKE3
+              ES256 Passkeys + MVCH
             </div>
           </div>
           <button
@@ -429,19 +676,22 @@ export function App() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search passwords, SSH keys, albums, URIs (100% local)..."
+              placeholder="Search passwords, passkeys, SSH keys, albums..."
             />
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className={`badge ${isTauriRuntime() ? "ok" : "warn"}`}>
               {isTauriRuntime() ? "Rust Native IPC" : "Web Preview Mode"}
             </span>
+            <button className="btn" onClick={() => setShowSshModal(true)}>
+              <Terminal size={14} /> New SSH Key
+            </button>
             <button className="btn" onClick={handleSync}>
               <RefreshCw size={14} /> Sync Mesh
             </button>
-            <button className="btn primary" onClick={() => setShowAddLogin(true)}>
-              <Plus size={15} /> New Login
+            <button className="btn primary" onClick={openNewModal}>
+              <Plus size={15} /> New Entry
             </button>
           </div>
         </header>
@@ -473,14 +723,14 @@ export function App() {
                   <div className="stat-val">{secrets.length}</div>
                 </div>
                 <div className="stat-box">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>2FA / TOTP Enabled</div>
-                  <div className="stat-val">{secrets.filter((s) => s.has_totp).length}</div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}>WebAuthn Passkeys</div>
+                  <div className="stat-val" style={{ color: "var(--cyan)" }}>
+                    {passkeys.length}
+                  </div>
                 </div>
                 <div className="stat-box">
-                  <div style={{ fontSize: 12, color: "var(--muted)" }}>CRDT Resolution</div>
-                  <div className="stat-val" style={{ fontSize: 16, marginTop: 10 }}>
-                    Per-Field HLC LWW
-                  </div>
+                  <div style={{ fontSize: 12, color: "var(--muted)" }}>2FA / TOTP Enabled</div>
+                  <div className="stat-val">{secrets.filter((s) => s.has_totp).length}</div>
                 </div>
                 <div className="stat-box">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>Wayland Clipboard</div>
@@ -490,25 +740,82 @@ export function App() {
                 </div>
               </div>
 
+              <div className="chip-row">
+                {(["All", "Login", "Passkey", "SshKey", "SecureNote"] as SecretFilter[]).map(
+                  (f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      className={`btn ${secretFilter === f ? "primary" : ""}`}
+                      onClick={() => setSecretFilter(f)}
+                    >
+                      {f === "All" ? `All (${secrets.length})` : f}
+                    </button>
+                  )
+                )}
+              </div>
+
               <div className="card-grid">
                 {filteredSecrets.map((s) => (
                   <div key={s.id} className="card secret-row">
                     <div className="row-head">
                       <div>
-                        <div style={{ fontWeight: 600, fontSize: 15, display: "flex", gap: 6, alignItems: "center" }}>
+                        <div
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 15,
+                            display: "flex",
+                            gap: 6,
+                            alignItems: "center",
+                          }}
+                        >
                           {s.kind === "SshKey" && <Terminal size={14} color="var(--cyan)" />}
+                          {s.kind === "Passkey" && <Fingerprint size={14} color="var(--accent)" />}
                           {s.title}
                         </div>
                         <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 2 }}>
                           {s.username}
                         </div>
                       </div>
-                      <span className="badge">{s.kind}</span>
+                      <span className={`badge ${s.kind === "Passkey" ? "ok" : ""}`}>{s.kind}</span>
                     </div>
 
                     {s.uris.length > 0 && (
                       <div className="mono" style={{ fontSize: 12, color: "var(--muted)" }}>
                         {s.uris[0]}
+                      </div>
+                    )}
+
+                    {s.kind === "Passkey" && s.passkey_rp_id && (
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 11,
+                          padding: "6px 8px",
+                          background: "var(--bg)",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                        }}
+                      >
+                        RP: {s.passkey_rp_id} | signCount: {s.passkey_sign_count ?? 0}
+                        <br />
+                        Cred: {(s.passkey_credential_id ?? "").slice(0, 26)}...
+                      </div>
+                    )}
+
+                    {s.ssh_public_openssh && (
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 11,
+                          padding: "6px 8px",
+                          background: "var(--bg)",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {s.ssh_public_openssh.slice(0, 64)}...
                       </div>
                     )}
 
@@ -541,16 +848,48 @@ export function App() {
                       <div style={{ fontSize: 12, color: "var(--muted)" }}>{s.notes}</div>
                     )}
 
-                    <div style={{ display: "flex", gap: 8, marginTop: "auto" }}>
-                      <button
-                        className="btn"
-                        style={{ flex: 1, justifyContent: "center" }}
-                        onClick={() => handleCopySecret(s.id, s.title)}
-                      >
-                        <Copy size={14} /> Copy Secret
+                    <div style={{ display: "flex", gap: 6, marginTop: "auto" }}>
+                      {s.kind === "SshKey" && s.ssh_public_openssh ? (
+                        <button
+                          className="btn"
+                          style={{ flex: 1, justifyContent: "center" }}
+                          onClick={() =>
+                            handleCopyText(s.ssh_public_openssh!, `SSH pubkey (${s.title})`)
+                          }
+                        >
+                          <Copy size={14} /> Copy Public Key
+                        </button>
+                      ) : s.kind === "Passkey" ? (
+                        <button
+                          className="btn"
+                          style={{ flex: 1, justifyContent: "center" }}
+                          onClick={() => handleTestPasskeyAssert(s)}
+                        >
+                          <Fingerprint size={14} /> Sign Test Assertion
+                        </button>
+                      ) : (
+                        <button
+                          className="btn"
+                          style={{ flex: 1, justifyContent: "center" }}
+                          onClick={() => handleCopySecret(s.id, s.title)}
+                        >
+                          <Copy size={14} /> Copy Secret
+                        </button>
+                      )}
+                      {s.has_password && (
+                        <button className="btn" onClick={() => handleReveal(s.id)} title="Reveal">
+                          {revealed[s.id] ? "Hide" : "Show"}
+                        </button>
+                      )}
+                      <button className="btn" onClick={() => openEditModal(s)} title="Edit">
+                        <Edit3 size={14} />
                       </button>
-                      <button className="btn" onClick={() => handleReveal(s.id)}>
-                        {revealed[s.id] ? <EyeOff size={14} /> : <Eye size={14} />}
+                      <button
+                        className="btn danger"
+                        onClick={() => handleDeleteSecret(s)}
+                        title="Delete (CRDT tombstone)"
+                      >
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
@@ -559,8 +898,226 @@ export function App() {
             </>
           )}
 
+          {tab === "browser" && (
+            <>
+              <div className="card" style={{ marginBottom: 16 }}>
+                <div className="row-head">
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 15 }}>
+                      Browser Native Messaging & WebAuthn Bridge (Chrome / Brave / Firefox)
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
+                      Socket:{" "}
+                      <span className="mono">{browserStatus?.socket_path ?? "..."}</span>{" "}
+                      ({browserStatus?.socket_active ? "Listening (0600, peer-UID verified)" : "Offline"})
+                    </div>
+                  </div>
+                  <button
+                    className={`btn ${browserStatus?.enabled ? "primary" : ""}`}
+                    onClick={async () => {
+                      const next = await vaultBridge.setBrowserBridgeEnabled(
+                        !(browserStatus?.enabled ?? true)
+                      );
+                      setBrowserStatus(next);
+                      notify(
+                        next.enabled
+                          ? "Browser autofill & Passkeys bridge enabled"
+                          : "Browser bridge paused"
+                      );
+                    }}
+                  >
+                    {browserStatus?.enabled ? "Bridge Active" : "Bridge Paused"}
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleInstallBrowserHosts}
+                  style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}
+                >
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <div className="field">
+                      <label>
+                        Chromium/Chrome/Brave Extension ID(s) (comma-separated, copy from extension popup)
+                      </label>
+                      <input
+                        className="mono"
+                        value={chromeExtIds}
+                        onChange={(e) => setChromeExtIds(e.target.value)}
+                        placeholder="e.g. abcdefghijklmnopqrstuvwxyzabcdef"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Firefox / LibreWolf Add-on ID</label>
+                      <input
+                        className="mono"
+                        value={firefoxExtId}
+                        onChange={(e) => setFirefoxExtId(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <button className="btn primary" type="submit">
+                      Install Browser Native Messaging Hosts
+                    </button>
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                      Load extension unpacked from <code>apps/browser-extension/</code> or GitHub release ZIP.
+                    </span>
+                  </div>
+                </form>
+
+                {installedPaths.length > 0 && (
+                  <div
+                    className="mono"
+                    style={{
+                      marginTop: 10,
+                      padding: 10,
+                      background: "var(--bg)",
+                      borderRadius: 8,
+                      border: "1px solid var(--border)",
+                      fontSize: 11,
+                    }}
+                  >
+                    {installedPaths.map((p) => (
+                      <div key={p}>OK: {p}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="card" style={{ marginBottom: 16 }}>
+                <div style={{ fontWeight: 600, marginBottom: 10 }}>
+                  WebAuthn ES256 Passkey Studio ({passkeys.length} stored)
+                </div>
+                <form
+                  onSubmit={handleCreatePasskey}
+                  style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}
+                >
+                  <input
+                    style={{ flex: 1, minWidth: 160 }}
+                    placeholder="RP ID (e.g. github.com)"
+                    value={pkRpId}
+                    onChange={(e) => setPkRpId(e.target.value)}
+                    required
+                  />
+                  <input
+                    style={{ flex: 1, minWidth: 160 }}
+                    placeholder="RP Name"
+                    value={pkRpName}
+                    onChange={(e) => setPkRpName(e.target.value)}
+                  />
+                  <input
+                    style={{ flex: 1, minWidth: 180 }}
+                    placeholder="Username / Email"
+                    value={pkUser}
+                    onChange={(e) => setPkUser(e.target.value)}
+                    required
+                  />
+                  <button className="btn primary" type="submit">
+                    <Fingerprint size={14} /> Generate ES256 Passkey
+                  </button>
+                </form>
+
+                <div className="card-grid">
+                  {passkeys.map((pk) => (
+                    <div key={pk.id} className="card" style={{ background: "var(--bg)" }}>
+                      <div className="row-head">
+                        <div>
+                          <div style={{ fontWeight: 600 }}>{pk.title}</div>
+                          <div style={{ fontSize: 12, color: "var(--muted)" }}>{pk.username}</div>
+                        </div>
+                        <span className="badge ok">signCount: {pk.passkey_sign_count ?? 0}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 11, color: "var(--muted)", marginTop: 8 }}>
+                        rpId: {pk.passkey_rp_id}
+                        <br />
+                        id: {pk.passkey_credential_id}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                        <button
+                          className="btn"
+                          style={{ flex: 1, justifyContent: "center" }}
+                          onClick={() => handleTestPasskeyAssert(pk)}
+                        >
+                          <Fingerprint size={14} /> Sign Test Assertion
+                        </button>
+                        <button
+                          className="btn danger"
+                          onClick={() => handleDeleteSecret(pk)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                  Live Browser IPC Activity Feed
+                </div>
+                {(browserStatus?.recent_events ?? []).length === 0 ? (
+                  <div style={{ fontSize: 13, color: "var(--muted)" }}>
+                    No browser requests captured yet.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    {(browserStatus?.recent_events ?? []).map((ev, idx) => (
+                      <div
+                        key={`${ev.timestamp_ms}-${idx}`}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: "8px 10px",
+                          background: "var(--bg)",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          fontSize: 12,
+                        }}
+                      >
+                        <div>
+                          <span className="mono" style={{ fontWeight: 600 }}>
+                            {ev.action}
+                          </span>{" "}
+                          <span style={{ color: "var(--muted)" }}>• {ev.origin}</span>
+                          <div style={{ color: "var(--muted)", fontSize: 11 }}>{ev.detail}</div>
+                        </div>
+                        <span className={`badge ${ev.ok ? "ok" : "danger"}`}>
+                          {ev.ok ? "OK" : "Blocked"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
           {tab === "gallery" && (
             <>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <div style={{ fontSize: 13, color: "var(--muted)" }}>
+                  Zero-knowledge FastCDC + XChaCha20-Poly1305 encrypted media chunks
+                </div>
+                <div>
+                  <input
+                    ref={mediaInputRef}
+                    type="file"
+                    multiple
+                    accept="image/*,video/*,.pdf"
+                    style={{ display: "none" }}
+                    onChange={handleMediaFilePicked}
+                  />
+                  <button
+                    className="btn primary"
+                    onClick={() => mediaInputRef.current?.click()}
+                  >
+                    <Upload size={14} /> Encrypt & Import Media
+                  </button>
+                </div>
+              </div>
+
               <div className="stat-strip">
                 <div className="stat-box">
                   <div style={{ fontSize: 12, color: "var(--muted)" }}>Encrypted Assets</div>
@@ -600,6 +1157,8 @@ export function App() {
                   >
                     {m.micro_thumb_b64 ? (
                       <img src={m.micro_thumb_b64} alt={m.name} className="media-thumb" />
+                    ) : isTauriRuntime() && m.mime_type.startsWith("image/") ? (
+                      <img src={m.stream_url} alt={m.name} className="media-thumb" />
                     ) : (
                       <div className="media-thumb" />
                     )}
@@ -637,34 +1196,66 @@ export function App() {
           {tab === "mesh" && (
             <>
               <div className="card" style={{ marginBottom: 18 }}>
-                <div className="row-head" style={{ marginBottom: 8 }}>
+                <div className="row-head" style={{ marginBottom: 10 }}>
                   <div>
-                    <div style={{ fontWeight: 600 }}>Direct Encrypted P2P LAN Sync (Android ↔ CachyOS)</div>
+                    <div style={{ fontWeight: 600 }}>
+                      Direct Encrypted P2P LAN Sync (Android ↔ CachyOS)
+                    </div>
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
                       X25519 Forward Secrecy + Ed25519 + Vault PSK (`MVP2P1`) over local Wi-Fi / Hotspot
                     </div>
                   </div>
-                  <button className={`btn ${p2pListening ? "primary" : ""}`} onClick={handleToggleP2p}>
+                  <button
+                    className={`btn ${p2pListening ? "primary" : ""}`}
+                    onClick={handleToggleP2p}
+                  >
                     {p2pListening ? "P2P Listener Active (:47890)" : "Start P2P LAN Listener"}
                   </button>
                 </div>
 
-                {p2pInfo && (
-                  <div
-                    className="mono"
-                    style={{
-                      fontSize: 11,
-                      padding: "8px 10px",
-                      background: "var(--bg)",
-                      borderRadius: 8,
-                      border: "1px solid var(--border)",
-                      wordBreak: "break-all",
-                      marginBottom: 10,
-                    }}
-                  >
-                    Local Pairing URI: {p2pInfo.pairing_uri}
+                <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+                  {qrDataUrl && (
+                    <div className="qr-frame">
+                      <img src={qrDataUrl} alt="P2P Pairing QR" width={164} height={164} />
+                    </div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 260, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div className="field">
+                      <label>Advertised LAN IPv4 Address (for Android QR scan)</label>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {localIps.map((ip) => (
+                          <button
+                            key={ip}
+                            type="button"
+                            className={`btn ${selectedIp === ip ? "primary" : ""}`}
+                            onClick={async () => {
+                              setSelectedIp(ip);
+                              const info = await vaultBridge.p2pPairingInfo(ip);
+                              setP2pInfo(info);
+                            }}
+                          >
+                            {ip}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {p2pInfo && (
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 11,
+                          padding: "8px 10px",
+                          background: "var(--bg)",
+                          borderRadius: 8,
+                          border: "1px solid var(--border)",
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {p2pInfo.pairing_uri}
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <input
@@ -689,15 +1280,19 @@ export function App() {
               </div>
 
               <div className="card" style={{ marginBottom: 18 }}>
-                <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                  Tiered Multi-Cloud Replication Policy
-                </div>
-                <div style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.55 }}>
-                  <b>Hot Tier</b> (Ed25519 signed <code>mvsnap</code> deltas, passwords, inline
-                  micro-thumbs): mirrored across <b>Google Drive + Dropbox + Local NAS</b>.{" "}
-                  <b>Cold Tier</b> (4K encrypted <code>MVCH</code> video chunks): replicated to{" "}
-                  <b>TeraBox 1TB + Dropbox + Local NAS</b> so Drive quota stays clean while keeping
-                  zero-knowledge durability.
+                <div className="row-head">
+                  <div>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                      Tiered Multi-Cloud Replication Policy
+                    </div>
+                    <div style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.55 }}>
+                      <b>Hot Tier</b> (Ed25519 signed <code>mvsnap</code> deltas, passwords, passkeys,
+                      thumbs) + <b>Cold Tier</b> (4K encrypted <code>MVCH</code> chunks).
+                    </div>
+                  </div>
+                  <button className="btn primary" onClick={() => setShowCloudModal(true)}>
+                    <Plus size={14} /> Add Cloud Backend
+                  </button>
                 </div>
               </div>
 
@@ -800,7 +1395,11 @@ export function App() {
                   <div
                     key={`${f.entry_id}-${f.code}-${idx}`}
                     className="card"
-                    style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
                   >
                     <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
                       <ShieldAlert
@@ -844,7 +1443,9 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveLogin}
           >
-            <div style={{ fontWeight: 700, fontSize: 16 }}>Add Encrypted Vault Entry</div>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>
+              {editId ? "Edit Encrypted Entry" : "Add Encrypted Vault Entry"}
+            </div>
             <div className="field">
               <label>Entry Type</label>
               <div style={{ display: "flex", gap: 6 }}>
@@ -869,16 +1470,14 @@ export function App() {
               <input value={newUser} onChange={(e) => setNewUser(e.target.value)} required />
             </div>
             <div className="field">
-              <label>
-                Password (Entropy: {estimateEntropyBits(newPass)} bits)
-              </label>
+              <label>Password (Entropy: {estimateEntropyBits(newPass)} bits)</label>
               <div style={{ display: "flex", gap: 8 }}>
                 <input
                   className="mono"
                   style={{ flex: 1 }}
                   value={newPass}
                   onChange={(e) => setNewPass(e.target.value)}
-                  required
+                  required={newKind === "Login"}
                 />
                 <button
                   type="button"
@@ -920,16 +1519,173 @@ export function App() {
         </div>
       )}
 
+      {showSshModal && (
+        <div className="modal-backdrop" onClick={() => setShowSshModal(false)}>
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleGenerateSshKey}
+          >
+            <div style={{ fontWeight: 700, fontSize: 16 }}>
+              Generate Ed25519 SSH Keypair (In-Vault)
+            </div>
+            <div className="field">
+              <label>Key Title / Host</label>
+              <input value={sshTitle} onChange={(e) => setSshTitle(e.target.value)} required />
+            </div>
+            <div className="field">
+              <label>SSH Username</label>
+              <input value={sshUser} onChange={(e) => setSshUser(e.target.value)} required />
+            </div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>
+              Served over <code>meshvault ssh serve --socket $XDG_RUNTIME_DIR/meshvault-ssh.sock</code>{" "}
+              without storing plaintext keys in <code>~/.ssh</code>.
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setShowSshModal(false)}>
+                Cancel
+              </button>
+              <button className="btn primary">Generate & Copy Public Key</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showCloudModal && (
+        <div className="modal-backdrop" onClick={() => setShowCloudModal(false)}>
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleRegisterBackend}
+          >
+            <div style={{ fontWeight: 700, fontSize: 16 }}>Connect Cloud / Local Backend</div>
+            <div className="field">
+              <label>Provider</label>
+              <select
+                value={cloudProvider}
+                onChange={(e) =>
+                  setCloudProvider(
+                    e.target.value as
+                      | "GoogleDrive"
+                      | "Dropbox"
+                      | "WebDav"
+                      | "S3"
+                      | "TeraBoxWebDav"
+                      | "LocalFs"
+                  )
+                }
+              >
+                <option value="WebDav">WebDAV (Nextcloud / Koofr / Hetzner)</option>
+                <option value="S3">S3 Compatible (Backblaze B2 / Cloudflare R2 / MinIO)</option>
+                <option value="GoogleDrive">Google Drive (OAuth2 PKCE Refresh Token)</option>
+                <option value="Dropbox">Dropbox (OAuth2 PKCE Refresh Token)</option>
+                <option value="TeraBoxWebDav">TeraBox (WebDAV Bridge)</option>
+                <option value="LocalFs">Local / NAS Directory</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Backend ID</label>
+              <input value={cloudId} onChange={(e) => setCloudId(e.target.value)} required />
+            </div>
+            {(cloudProvider === "WebDav" ||
+              cloudProvider === "S3" ||
+              cloudProvider === "TeraBoxWebDav") && (
+              <div className="field">
+                <label>Endpoint / Base URL</label>
+                <input value={cloudUrl} onChange={(e) => setCloudUrl(e.target.value)} required />
+              </div>
+            )}
+            {cloudProvider === "S3" && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div className="field">
+                  <label>Bucket</label>
+                  <input
+                    value={cloudBucket}
+                    onChange={(e) => setCloudBucket(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>Region</label>
+                  <input
+                    value={cloudRegion}
+                    onChange={(e) => setCloudRegion(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+            )}
+            {cloudProvider !== "LocalFs" && (
+              <>
+                <div className="field">
+                  <label>
+                    {cloudProvider === "GoogleDrive" || cloudProvider === "Dropbox"
+                      ? "OAuth2 Client ID / App Key"
+                      : cloudProvider === "S3"
+                        ? "Access Key ID"
+                        : "Username"}
+                  </label>
+                  <input
+                    value={cloudUser}
+                    onChange={(e) => setCloudUser(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label>
+                    {cloudProvider === "GoogleDrive" || cloudProvider === "Dropbox"
+                      ? "OAuth2 Refresh Token"
+                      : cloudProvider === "S3"
+                        ? "Secret Access Key"
+                        : "Password"}
+                  </label>
+                  <input
+                    type="password"
+                    value={cloudSecret}
+                    onChange={(e) => setCloudSecret(e.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+            <div className="field">
+              <label>{cloudProvider === "LocalFs" ? "Local Directory" : "Remote Prefix / Root Path"}</label>
+              <input value={cloudPath} onChange={(e) => setCloudPath(e.target.value)} required />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setShowCloudModal(false)}>
+                Cancel
+              </button>
+              <button className="btn primary">Register & Enable Sync</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {selectedMedia && (
         <div className="modal-backdrop" onClick={() => setSelectedMedia(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ fontWeight: 700, fontSize: 16 }}>{selectedMedia.name}</div>
-            {selectedMedia.micro_thumb_b64 && (
-              <img
-                src={selectedMedia.micro_thumb_b64}
-                alt={selectedMedia.name}
-                style={{ width: "100%", height: 220, objectFit: "cover", borderRadius: 10 }}
+            {isTauriRuntime() && selectedMedia.mime_type.startsWith("video/") ? (
+              <video
+                src={selectedMedia.stream_url}
+                controls
+                style={{ width: "100%", maxHeight: 280, borderRadius: 10, background: "#000" }}
               />
+            ) : isTauriRuntime() && selectedMedia.mime_type.startsWith("image/") ? (
+              <img
+                src={selectedMedia.stream_url}
+                alt={selectedMedia.name}
+                style={{ width: "100%", maxHeight: 280, objectFit: "contain", borderRadius: 10 }}
+              />
+            ) : (
+              selectedMedia.micro_thumb_b64 && (
+                <img
+                  src={selectedMedia.micro_thumb_b64}
+                  alt={selectedMedia.name}
+                  style={{ width: "100%", height: 220, objectFit: "cover", borderRadius: 10 }}
+                />
+              )
             )}
             <div className="mono" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>
               Size: {formatBytes(selectedMedia.total_bytes)} | FastCDC Chunks:{" "}

@@ -33,6 +33,10 @@ export interface SecretDto {
   has_totp: boolean;
   totp_code: string | null;
   totp_remaining: number | null;
+  ssh_public_openssh?: string | null;
+  passkey_rp_id?: string | null;
+  passkey_credential_id?: string | null;
+  passkey_sign_count?: number | null;
   notes: string;
   tags: string[];
   favorite: boolean;
@@ -103,3 +107,66 @@ export interface UpsertLoginReq {
   tags: string[];
   favorite: boolean;
 }
+
+export interface BrowserEventDto {
+  timestamp_ms: number;
+  action: string;
+  origin: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface BrowserBridgeStatusDto {
+  enabled: boolean;
+  socket_path: string;
+  socket_active: boolean;
+  recent_events: BrowserEventDto[];
+}
+
+export interface BrowserHostInstallReport {
+  wrapper_script: string;
+  installed_manifests: string[];
+}
+
+export type RegisterBackendReq =
+  | { provider: "LocalFs"; id: string; root_dir: string }
+  | {
+      provider: "GoogleDrive";
+      id: string;
+      client_id: string;
+      refresh_token: string;
+      use_app_data_folder: boolean;
+    }
+  | {
+      provider: "Dropbox";
+      id: string;
+      client_id: string;
+      refresh_token: string;
+      base_path: string;
+    }
+  | {
+      provider: "WebDav";
+      id: string;
+      base_url: string;
+      username: string;
+      password: string;
+      root_path: string;
+    }
+  | {
+      provider: "S3";
+      id: string;
+      endpoint: string;
+      region: string;
+      bucket: string;
+      prefix: string;
+      access_key_id: string;
+      secret_access_key: string;
+    }
+  | {
+      provider: "TeraBoxWebDav";
+      id: string;
+      base_url: string;
+      username: string;
+      password: string;
+      root_path: string;
+    };

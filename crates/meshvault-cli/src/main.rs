@@ -1,3 +1,4 @@
+mod browser_host;
 mod ssh_agent;
 
 use std::collections::HashMap;
@@ -121,6 +122,36 @@ enum TopCmd {
         #[arg(long)]
         password: String,
         mountpoint: PathBuf,
+    },
+    /// Browser Native Messaging host, headless daemon, and Chrome/Firefox manifest installer
+    Browser {
+        #[command(subcommand)]
+        sub: BrowserCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum BrowserCmd {
+    /// Run Chrome/Firefox WebExtension Native Messaging stdio host (invoked by browser)
+    Host {
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+    /// Install Native Messaging host manifests for Chrome, Chromium, Brave, Vivaldi, Edge & Firefox
+    Install {
+        /// One or more Chrome/Chromium extension IDs from chrome://extensions
+        #[arg(long = "chrome-id")]
+        chrome_ids: Vec<String>,
+        /// Firefox add-on ID (defaults to meshvault@meshvault.ai)
+        #[arg(long)]
+        firefox_id: Option<String>,
+    },
+    /// Serve browser autofill & Passkeys headlessly without Desktop GUI running
+    Serve {
+        #[arg(long)]
+        password: String,
+        #[arg(long)]
+        socket: Option<PathBuf>,
     },
 }
 
@@ -551,6 +582,34 @@ async fn main() -> Result<()> {
                 1000,
             )?;
         }
+        TopCmd::Browser { sub } => match sub {
+            BrowserCmd::Host { socket } => {
+                browser_host::run_stdio_native_host(socket.as_deref()).await?;
+            }
+            BrowserCmd::Install {
+                chrome_ids,
+                firefox_id,
+            } => {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("meshvault"));
+                let rep = meshvault_vault::browser_bridge::install_native_messaging_hosts(
+                    &exe,
+                    &chrome_ids,
+                    firefox_id.as_deref(),
+                    None,
+                )?;
+                println!("Installed Native Messaging wrapper: {}", rep.wrapper_script);
+                for path in rep.installed_manifests {
+                    println!("  -> {path}");
+                }
+            }
+            BrowserCmd::Serve { password, socket } => {
+                let pw = Zeroizing::new(password.into_bytes());
+                let vault = VaultSession::open_with_password(&cli.db, &pw)?;
+                let sock = socket
+                    .unwrap_or_else(meshvault_vault::browser_bridge::default_browser_socket_path);
+                browser_host::serve_headless_browser_socket(&sock, vault).await?;
+            }
+        },
         TopCmd::Ssh { sub } => match sub {
             SshCmd::Generate {
                 password,

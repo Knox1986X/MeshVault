@@ -1,7 +1,9 @@
 pub mod audit;
+pub mod browser_bridge;
 pub mod crdt;
 pub mod error;
 pub mod hlc;
+pub mod passkey;
 pub mod store;
 pub mod totp;
 
@@ -14,5 +16,8 @@ pub use crdt::{
 };
 pub use error::{Result, VaultError};
 pub use hlc::{HlcClock, HlcTimestamp};
+pub use passkey::{
+    MatchedLoginSummary, base_registrable_domain, extract_url_host, uri_rule_matches_page,
+};
 pub use store::{EnrolledDevice, LocalVaultConfig, SignedSnapshot, VaultHeader, VaultSession};
 pub use totp::{TotpAlgorithm, TotpCode, TotpConfig, generate_totp};
