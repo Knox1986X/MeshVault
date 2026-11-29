@@ -152,10 +152,10 @@ impl VaultSession {
         path_segments: &[String],
     ) -> Result<Option<Uuid>> {
         if let Some(pid) = base_parent_id {
-            let valid = matches!(
-                self.state.nodes.get(&pid),
-                Some(n) if !n.deleted.value && n.kind == MediaKind::Folder
-            );
+            let valid = match self.state.nodes.get(&pid) {
+                Some(n) => !n.deleted.value && n.kind == MediaKind::Folder,
+                None => false,
+            };
             if !valid {
                 return Err(VaultError::NotFound(format!("parent folder {pid}")));
             }
@@ -195,10 +195,10 @@ impl VaultSession {
 
     /// Tombstone a gallery node (and any nested descendants if `node_id` is a folder).
     pub fn delete_media_node_recursive(&mut self, node_id: Uuid) -> Result<usize> {
-        let exists = matches!(
-            self.state.nodes.get(&node_id),
-            Some(n) if !n.deleted.value
-        );
+        let exists = match self.state.nodes.get(&node_id) {
+            Some(n) => !n.deleted.value,
+            None => false,
+        };
         if !exists {
             return Err(VaultError::NotFound(node_id.to_string()));
         }
@@ -237,10 +237,10 @@ impl VaultSession {
         new_name: Option<String>,
     ) -> Result<()> {
         if let Some(pid) = new_parent_id {
-            let valid_parent = matches!(
-                self.state.nodes.get(&pid),
-                Some(n) if !n.deleted.value && n.kind == MediaKind::Folder
-            );
+            let valid_parent = match self.state.nodes.get(&pid) {
+                Some(n) => !n.deleted.value && n.kind == MediaKind::Folder,
+                None => false,
+            };
             if !valid_parent {
                 return Err(VaultError::NotFound(format!("destination folder {pid}")));
             }

@@ -1188,8 +1188,9 @@ mod tests {
         let vacation = items.iter().find(|i| i.name == "Vacation").unwrap();
         assert_eq!(vacation.kind, "Folder");
         let expected_thumb = Some("data:image/webp;base64,ROME");
+        let expected_id = Some(photo_id.as_str());
         assert_eq!(vacation.cover_thumb_b64.as_deref(), expected_thumb);
-        assert_eq!(vacation.cover_asset_id.as_deref(), Some(photo_id.as_str()));
+        assert_eq!(vacation.cover_asset_id.as_deref(), expected_id);
         assert_eq!(vacation.media_count, 1);
 
         let res = handle.generate_ssh_key("Homelab".into(), "root".into());

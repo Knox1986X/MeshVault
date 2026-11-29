@@ -32,7 +32,11 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --all --check
+        run: |
+          if ! cargo fmt --all --check; then
+            cargo fmt --all -- --check 2>&1 | grep '^Diff in ' | head -n 30 | sed 's/^/::error::/'
+            exit 1
+          fi
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Run workspace unit & integration tests
