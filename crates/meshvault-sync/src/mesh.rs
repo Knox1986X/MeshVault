@@ -515,9 +515,13 @@ mod tests {
         )
         .unwrap();
 
-        let mut raw_video = vec![0u8; 700_000];
-        for (i, b) in raw_video.iter_mut().enumerate() {
-            *b = ((i * 73) ^ (i >> 3)) as u8;
+        let mut raw_video = vec![0u8; 5_000_000];
+        let mut state: u64 = 0x517C_C1B7_2722_0A95;
+        for b in raw_video.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *b = (state >> 56) as u8;
         }
         let asset_id = Uuid::new_v4();
         let meta = router
@@ -539,9 +543,9 @@ mod tests {
 
         // Range-seek into middle of encrypted video without reading entire file
         let slice = router
-            .read_media_range(&vault, asset_id, &meta, 310_000, 12_345)
+            .read_media_range(&vault, asset_id, &meta, 2_310_000, 12_345)
             .await
             .unwrap();
-        assert_eq!(slice.as_slice(), &raw_video[310_000..322_345]);
+        assert_eq!(slice.as_slice(), &raw_video[2_310_000..2_322_345]);
     }
 }

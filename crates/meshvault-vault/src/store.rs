@@ -616,6 +616,13 @@ impl VaultSession {
         audit_vault(&active)
     }
 
+    /// Flush WAL frames into the main SQLite database file so a clean file copy contains all state.
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
     /// Enroll another device's Ed25519 verifying key into the trusted mesh.
     pub fn enroll_device(&mut self, device: EnrolledDevice) -> Result<()> {
         if !self

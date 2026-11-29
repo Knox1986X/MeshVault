@@ -649,6 +649,7 @@ mod tests {
         )
         .unwrap();
 
+        cachy.checkpoint_wal().unwrap();
         let android_db = dir.path().join("android.db");
         std::fs::copy(dir.path().join("cachy.db"), &android_db).unwrap();
         let mut android = VaultSession::open_with_password(&android_db, b"shared-master-pw").unwrap();
