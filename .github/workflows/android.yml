@@ -88,10 +88,14 @@ jobs:
           GIT_SHORT=$(printf '%s' "${GITHUB_SHA}" | cut -c1-8)
           BUILD_MS=$(date +%s000)
 
-          gradle testDebugUnitTest assembleDebug assembleRelease \
+          if ! gradle testDebugUnitTest assembleDebug assembleRelease \
             -PmeshvaultGitSha="$GIT_SHORT" \
             -PmeshvaultBuildTimeMs="$BUILD_MS" \
-            --no-daemon
+            --no-daemon --stacktrace > /tmp/gradle-build.log 2>&1; then
+            tail -n 50 /tmp/gradle-build.log | sed 's/^/::error::/'
+            exit 1
+          fi
+          tail -n 30 /tmp/gradle-build.log
 
           mkdir -p "${GITHUB_WORKSPACE}/dist-android"
           cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/dist-android/MeshVault-android-debug.apk"
@@ -117,3 +121,4 @@ jobs:
               --notes "Automated zero-knowledge builds from CI (Linux AppImage, CLI, Chromium/Firefox MV3 extensions, and Android APK)." || sleep 3
           fi
           gh release upload preview-latest dist-android/* --clobber
+          gh release edit preview-latest --target "$GITHUB_SHA" || true
