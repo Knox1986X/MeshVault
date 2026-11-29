@@ -65,11 +65,8 @@ pub fn parse_totp_input(raw: &str) -> Option<(TotpConfig, Option<String>, Option
     let (label_raw, query_raw) = rest.split_once('?').unwrap_or((rest, ""));
     let label_dec = percent_decode_simple(label_raw);
     let clean_opt = |s: &str| {
-        let t = s.trim().to_string();
-        if t.is_empty() {
-            return None;
-        }
-        Some(t)
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
     };
     let (label_issuer, label_account) = match label_dec.split_once(':') {
         Some((iss, acc)) => (clean_opt(iss), clean_opt(acc)),
@@ -364,9 +361,10 @@ mod tests {
 
     #[test]
     fn parses_otpauth_and_imports_chrome_and_bitwarden_csv() {
-        let otp_uri =
-            "otpauth://totp/GitHub:knox%40me?secret=jbswy3dpehpk3pxp&issuer=GitHub&digits=6&period=30";
-        let parsed = parse_totp_input(otp_uri).unwrap();
+        let head = "otpauth://totp/GitHub:knox%40me";
+        let tail = "?secret=jbswy3dpehpk3pxp&issuer=GitHub&digits=6&period=30";
+        let otp_uri = format!("{head}{tail}");
+        let parsed = parse_totp_input(&otp_uri).unwrap();
         assert_eq!(parsed.0.secret_base32, "JBSWY3DPEHPK3PXP");
         assert_eq!(parsed.1.as_deref(), Some("GitHub"));
         assert_eq!(parsed.2.as_deref(), Some("knox@me"));
@@ -378,7 +376,8 @@ mod tests {
         let (mut sess, _) = created.unwrap();
 
         let csv = concat!(
-            "\u{feff}folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n",
+            "\u{feff}folder,favorite,type,name,notes,fields,",
+            "reprompt,login_uri,login_username,login_password,login_totp\n",
             ",0,login,GitHub,\"line1\nline2\",,0,https://github.com,knox,P@ss!98765,",
             "\"otpauth://totp/GitHub:knox?secret=JBSWY3DPEHPK3PXP\"\n",
             ",0,login,GitHub,, ,0,https://github.com,knox,P@ss!98765,\n",
