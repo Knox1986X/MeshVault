@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use meshvault_crypto::{
-    aead::{open_chunk, seal_chunk_with_nonce},
+    aead::{open_chunk, padded_chunk_len, seal_chunk_with_nonce, AEAD_TAG_LEN, CHUNK_HEADER_LEN},
     chunker::{chunk_bytes, chunk_id_keyed, should_skip_compression},
     keys::{derive_master_kek, Argon2Params, KeyEnvelope, RecoveryKey, VaultRootKey},
     p2p_handshake::compute_sas_digits,
@@ -147,7 +147,11 @@ fn golden_vectors_match_byte_for_byte() {
 
     let chunk_nonce: [u8; 24] = decode_arr(&v.chunk_envelope.nonce_hex);
     let sealed_chunk = seal_chunk_with_nonce(&file_key, &vault_id, &cid, pt, &chunk_nonce, 0).unwrap();
-    assert_eq!(sealed_chunk.len(), v.chunk_envelope.padded_total_len);
+    assert_eq!(padded_chunk_len(pt.len()), v.chunk_envelope.padded_total_len);
+    assert_eq!(
+        sealed_chunk.len(),
+        CHUNK_HEADER_LEN + v.chunk_envelope.padded_total_len + AEAD_TAG_LEN
+    );
     assert_eq!(hex::encode(&sealed_chunk), v.chunk_envelope.envelope_hex);
 
     let (flags, opened_pt) = open_chunk(&file_key, &vault_id, &cid, &sealed_chunk).unwrap();
@@ -272,9 +276,13 @@ fn recovery_key_and_envelopes_round_trip() {
 
 #[test]
 fn fastcdc_and_compression_policy() {
-    let mut data = vec![0u8; 2_500_000];
-    for (i, b) in data.iter_mut().enumerate() {
-        *b = ((i * 131) ^ (i >> 5)) as u8;
+    let mut data = vec![0u8; 5_000_000];
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for b in data.iter_mut() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *b = (state >> 56) as u8;
     }
     let k_dedup = [0x11u8; 32];
     let chunks_a = chunk_bytes(&data, &k_dedup, 0xCAFE_BABE_DEAD_BEEF);
