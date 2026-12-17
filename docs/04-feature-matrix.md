@@ -134,6 +134,15 @@ Run: `npm test` (root) · `npm run build` (root) · `npx tsc --noEmit` (apps/web
 
 **Backup blob honesty note:** the current `.vxbackup` container includes the full vault document (items, notes, file *metadata*, automation, AI vault) and supports file blobs in its payload format, but the Security Center button exports doc-only today; exporting all decrypted file blobs into one container is wired in the format, UI wiring for "include files" is P2.
 
+## Platform shells
+| Target | Status | Tests | Limitations | Ext. API | Cost |
+|---|---|---|---|---|---|
+| Web PWA (installable) | ✅ | build + tsc + HTTP smoke | SW registers in prod builds | no | free |
+| Android app (Capacitor 8) | 🟡 project ready | `cap sync` verified; **APK not built** (sandbox has no Android SDK) | build on your machine: `npm run android:apk -w @vaultx/web`; `allowBackup=false`, HTTPS scheme (WebCrypto needs secure context); default launcher icons | Android SDK | free |
+| Linux desktop — pywebview (`apps/desktop/launch.py`) | 🟡 delivered | syntax-checked; pywebview resolvable from PyPI; **window not opened in sandbox** (no display) | needs GTK WebKit (`gir1.2-webkit2-4.1`) or Qt backend on target machine | none | free |
+| Linux desktop — Electron AppImage (`apps/desktop`) | 🟡 config ready | **not built** — electron binary CDN (`objects.githubusercontent.com`) unreachable from sandbox | build on your own machine: `npm run dist -w @vaultx/desktop`; untested here | Electron download | free |
+| iOS app | ❌ P3 | — | needs macOS + Xcode | — | — |
+
 ## P2/P3 — Not implemented (explicitly)
 Passkey creation · browser extensions · desktop (Tauri) · mobile shells · Google/Dropbox/MEGA/OneDrive/iCloud sync · WebDAV provider · incremental backups · Emergency access · Travel Mode · encrypted sharing links · face/OCR/CLIP · map view · calendar view · kanban/canvas DB views · ENEX/Notion import · i18n (RU/EN) · usage tracker · MCP manager · reproducible builds · independent audit.
 

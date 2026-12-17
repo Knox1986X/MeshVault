@@ -5,3 +5,11 @@ dist/
 *.tsbuildinfo
 coverage/
 .vite/
+
+# desktop shell (generated)
+apps/desktop/renderer/
+apps/desktop/release/
+# capacitor (regenerate with `npx cap sync android`)
+apps/web/android/app/src/main/assets/public/
+apps/web/android/app/src/main/assets/capacitor.config.json
+__pycache__/

@@ -52,6 +52,20 @@ npm run dev          # http://localhost:5173
 
 Requirements: Node ≥ 22.18 (native TS type-stripping for tests). No server, no account, no network needed — data lives encrypted in your browser's IndexedDB.
 
+## Run as a native app
+
+**Linux / Zorin** — `python3 apps/desktop/launch.py` (pywebview window around the same build; see [apps/desktop/README.md](apps/desktop/README.md) for .desktop entry and Electron AppImage option).
+
+**Android** — Capacitor project in `apps/web/android` (`allowBackup=false`, HTTPS scheme so WebCrypto works). Build the APK on your machine (needs Android SDK):
+
+```bash
+npm run build -w @vaultx/web && npx cap sync android
+cd apps/web/android && ./gradlew assembleDebug
+# → app/build/outputs/apk/debug/app-debug.apk
+```
+
+Or open `apps/web/android` in Android Studio and press Run. On-device build was not possible in the dev sandbox (no Android SDK) — see the honest status in docs/04.
+
 ## Repository docs
 
 | Doc | Contents |

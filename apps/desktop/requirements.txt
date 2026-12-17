@@ -1,0 +1,2 @@
+# VaultX desktop launcher (Linux / Zorin OS)
+pywebview>=5.0

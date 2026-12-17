@@ -1,0 +1,38 @@
+{
+  "name": "@vaultx/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VaultX desktop shell (Zorin/Linux) — wraps the web UI in a local Electron window",
+  "main": "main.cjs",
+  "scripts": {
+    "sync:web": "rm -rf renderer && mkdir -p renderer && cp -r ../web/dist/. renderer/",
+    "start": "npm run sync:web && electron .",
+    "dist": "npm run sync:web && electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.vaultx.safe.desktop",
+    "productName": "VaultX",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "renderer/**/*"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "dir"
+      ],
+      "category": "Utility",
+      "synopsis": "Zero-knowledge personal digital safe",
+      "desktop": {
+        "StartupWMClass": "VaultX"
+      }
+    }
+  }
+}
