@@ -63,7 +63,15 @@ jobs:
         with:
           workspaces: apps/desktop-tauri/src-tauri
       - name: Build VaultX (.deb + .AppImage)
-        run: npm run tauri:build -w @vaultx/desktop-tauri
+        run: |
+          set +e
+          npm run tauri:build -w @vaultx/desktop-tauri > /tmp/tauri-build.log 2>&1
+          code=$?
+          if [ "$code" -ne 0 ]; then
+            { echo '### Tauri build failed — log tail'; echo '```'; tail -n 60 /tmp/tauri-build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::$(tail -n 40 /tmp/tauri-build.log | sed -e 's/%/%25/g' -e 's/$/%0A/' | tr -d '\n')"
+          fi
+          exit "$code"
       - uses: actions/upload-artifact@v4
         with:
           name: vaultx-linux

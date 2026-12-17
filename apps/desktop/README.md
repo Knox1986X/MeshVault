@@ -33,18 +33,16 @@ Terminal=false
 Categories=Utility;Security;
 ```
 
-## Option 2 — Electron AppImage (build on your own machine)
+## Option 2 — prebuilt native packages (CI)
 
-The Electron config is ready in this folder (`package.json` + `main.cjs`),
-but the binary **could not be built in the sandbox** (its CDN is unreachable there) —
-so this path is *untested*: build it where you have normal internet:
+Every push to the working branch triggers GitHub Actions (`.github/workflows/build.yml`):
 
-```bash
-npm install -w @vaultx/desktop
-npm run dist -w @vaultx/desktop       # → apps/desktop/release/VaultX.AppImage
-```
+- **`vaultx-linux` artifact** — `.deb` + `.AppImage` built from the Rust/Tauri shell
+  (`apps/desktop-tauri`, no plugins, strict CSP);
+- **`vaultx-android-debug-apk` artifact** — debug APK from the Capacitor project.
 
-Run the resulting `.AppImage` on Zorin (chmod +x first).
+Download from the Actions tab of the repository and install (Zorin: `dpkg -i *.deb`
+or chmod +x the AppImage).
 
 ## Option 3 — PWA (zero setup)
 
