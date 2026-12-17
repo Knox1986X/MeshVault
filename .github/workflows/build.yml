@@ -35,7 +35,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Build debug APK (Capacitor)
+      - name: Build APK (Capacitor)
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -44,21 +44,26 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/vaultx.p12"
             export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vaultx.p12"
             export ANDROID_KEYSTORE_ALIAS="vaultx"
-            echo "Stable VaultX keystore in use — this APK updates previous installs."
+            TARGET=Release
+            echo "Stable VaultX keystore in use — signed RELEASE build, updates previous installs."
           else
-            echo "::warning title=Ephemeral signing key::ANDROID_KEYSTORE_B64 secret not set — this APK cannot update a previously installed VaultX. Run the commands in UPDATER-SETUP.txt."
+            echo "::warning title=Ephemeral signing key::ANDROID_KEYSTORE_B64 secret not set — ephemeral debug key, cannot update a previously installed VaultX. Run the commands in UPDATER-SETUP.txt."
+            TARGET=Debug
           fi
-          cd apps/web/android && ./gradlew assembleDebug --no-daemon
+          cd apps/web/android && ./gradlew "assemble$TARGET" --no-daemon
       - name: Verify APK signature and fingerprint
         run: |
           BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          APK=apps/web/android/app/build/outputs/apk/debug/app-debug.apk
+          APK="$(ls apps/web/android/app/build/outputs/apk/*/*.apk | head -1)"
+          echo "Building from: $APK"
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
-          echo "APK SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)"
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          echo "APK SHA-256: $SHA"
+          echo "::notice title=VaultX APK SHA-256::$SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: vaultx-android-debug-apk
-          path: apps/web/android/app/build/outputs/apk/debug/app-debug.apk
+          path: apps/web/android/app/build/outputs/apk/*/*.apk
           retention-days: 14
 
   linux-tauri:
@@ -130,9 +135,11 @@ jobs:
           mkdir -p out
           find artifacts -type f -exec cp -t out {} +
           cd out
-          for f in app-debug*.apk; do
-            if [ -e "$f" ]; then mv "$f" vaultx-android-debug.apk; fi
+          for f in app-*.apk; do
+            if [ -e "$f" ]; then mv "$f" vaultx-android.apk; fi
           done
+          sha256sum ./*.apk ./*.deb ./*.AppImage > SHA256SUMS.txt
+          echo "::notice title=Release SHA-256 checksums::$(tr '\n' ';' < SHA256SUMS.txt)"
           ls -la
           # signed-update manifest for tauri-plugin-updater (only when CI signing was enabled)
           SIG_FILE="$(ls ./*.AppImage.sig 2>/dev/null | head -1 || true)"
@@ -155,7 +162,7 @@ jobs:
           VaultX 0.2 — versioned data schema, auto-update, native shells.
 
           **Contents**
-          - vaultx-android-debug.apk — Android debug APK (Capacitor, allowBackup=off, HTTPS scheme)
+          - vaultx-android.apk — Android APK (Capacitor, allowBackup=off, HTTPS scheme) + SHA256SUMS.txt
           - *.deb / *.AppImage — native Linux desktop (Rust/Tauri v2, strict CSP)
           - latest.json (when signed) — feed for the in-app updater
 
