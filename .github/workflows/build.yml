@@ -16,6 +16,31 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Version consistency guard
+        run: |
+          python3 - <<'PY'
+          import json, re, sys, os
+          versions = {}
+          for p in ["package.json", "apps/web/package.json", "apps/desktop/package.json",
+                    "apps/desktop-tauri/package.json", "packages/crypto/package.json",
+                    "packages/vault/package.json", "packages/services/package.json"]:
+              versions[p] = json.load(open(p))["version"]
+          versions["tauri.conf"] = json.load(open("apps/desktop-tauri/src-tauri/tauri.conf.json"))["version"]
+          versions["Cargo.toml"] = re.search(r'^version = "(.+)"', open("apps/desktop-tauri/src-tauri/Cargo.toml").read(), re.M).group(1)
+          versions["android versionName"] = re.search(r'versionName "(.+)"', open("apps/web/android/app/build.gradle").read()).group(1)
+          vc = int(re.search(r'versionCode (\d+)', open("apps/web/android/app/build.gradle").read()).group(1))
+          versions["android versionCode"] = str(vc)
+          root = versions["package.json"]
+          bad = {k: v for k, v in versions.items() if k != "android versionCode" and v != root}
+          if bad:
+              print("::error::Version mismatch — root is " + root + ": " + json.dumps(bad))
+              sys.exit(1)
+          ref = os.environ.get("GITHUB_REF_NAME", "")
+          if ref.startswith("v") and ref[1:] != root:
+              print("::error::Tag " + ref + " does not match package version " + root)
+              sys.exit(1)
+          print("versions consistent: " + root + (" (tag " + ref + ")" if ref.startswith("v") else ""))
+          PY
       - run: npm test
       - run: npm run build -w @vaultx/web
 

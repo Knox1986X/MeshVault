@@ -1,6 +1,6 @@
 {
   "name": "@vaultx/vault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "VaultX vault data model: items, safes, history, trash, audit, import/export, notes",
   "exports": {
