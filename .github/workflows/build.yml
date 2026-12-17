@@ -36,7 +36,25 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Build debug APK (Capacitor)
-        run: cd apps/web/android && ./gradlew assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/vaultx.p12"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vaultx.p12"
+            export ANDROID_KEYSTORE_ALIAS="vaultx"
+            echo "Stable VaultX keystore in use — this APK updates previous installs."
+          else
+            echo "::warning title=Ephemeral signing key::ANDROID_KEYSTORE_B64 secret not set — this APK cannot update a previously installed VaultX. Run the commands in UPDATER-SETUP.txt."
+          fi
+          cd apps/web/android && ./gradlew assembleDebug --no-daemon
+      - name: Verify APK signature and fingerprint
+        run: |
+          BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          APK=apps/web/android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
+          echo "APK SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)"
       - uses: actions/upload-artifact@v4
         with:
           name: vaultx-android-debug-apk

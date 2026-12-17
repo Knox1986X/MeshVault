@@ -143,6 +143,7 @@ Run: `npm test` (root) — **82 tests total** · `npm run build` (root) · `npx 
 | Update check in Settings (GitHub Releases, all platforms) | 🟡 implemented | UI paths type-checked; **live network call not exercised in CI** | needs network; 60 req/h unauthenticated per IP | api.github.com | free |
 | Signed Tauri updater (AppImage self-update, latest.json) | 🟡 code + CI ready | Rust compile validated by CI; signing activates when `TAURI_SIGNING_PRIVATE_KEY` secret exists (sandbox token got HTTP 403 writing secrets — see UPDATER-SETUP.txt) | unsigned builds until secret is set; deb package not self-updating (AppImage only) | GitHub Releases | free |
 | Android update guidance | 🟡 | — | sideloaded APKs cannot silent-install (Android security) — app detects releases and opens the download page | api.github.com | free |
+| Stable APK signing key | 🟡 ready | CI decodes PKCS12 from `ANDROID_KEYSTORE_B64` secret, `apksigner verify` step added | **secret not set yet** (sandbox token has HTTP 403 on secrets) — until then each CI APK has an ephemeral key and cannot update a previous install; setup: UPDATER-SETUP.txt | GitHub secrets | free |
 
 ## Platform shells
 | Target | Status | Tests | Limitations | Ext. API | Cost |
