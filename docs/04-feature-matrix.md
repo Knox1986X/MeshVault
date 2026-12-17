@@ -138,10 +138,11 @@ Run: `npm test` (root) · `npm run build` (root) · `npx tsc --noEmit` (apps/web
 | Target | Status | Tests | Limitations | Ext. API | Cost |
 |---|---|---|---|---|---|
 | Web PWA (installable) | ✅ | build + tsc + HTTP smoke | SW registers in prod builds | no | free |
-| Android app (Capacitor 8) | 🟡 project ready | `cap sync` verified; **APK not built** (sandbox has no Android SDK) | build on your machine: `npm run android:apk -w @vaultx/web`; `allowBackup=false`, HTTPS scheme (WebCrypto needs secure context); default launcher icons | Android SDK | free |
-| Linux desktop — pywebview (`apps/desktop/launch.py`) | 🟡 delivered | syntax-checked; pywebview resolvable from PyPI; **window not opened in sandbox** (no display) | needs GTK WebKit (`gir1.2-webkit2-4.1`) or Qt backend on target machine | none | free |
-| Linux desktop — Electron AppImage (`apps/desktop`) | 🟡 config ready | **not built** — electron binary CDN (`objects.githubusercontent.com`) unreachable from sandbox | build on your own machine: `npm run dist -w @vaultx/desktop`; untested here | Electron download | free |
-| iOS app | ❌ P3 | — | needs macOS + Xcode | — | — |
+| Android app (Capacitor 8) | ✅ built by CI | GitHub Actions job green (gradle assembleDebug, JDK 21); APK artifact uploaded | **debug APK not installed/tested on a device yet**; build command local: `npm run android:apk -w @vaultx/web`; `allowBackup=false`, HTTPS scheme (WebCrypto needs secure context); default icons | Android SDK on CI (preinstalled) | free |
+| Linux desktop — Rust/Tauri v2 (`apps/desktop-tauri`) | ✅ built by CI | GitHub Actions job green: `.deb` + `.AppImage` artifacts | **binaries not run on a target machine yet**; no plugins (core:default only), strict CSP; source is ~40 lines of Rust around the tested web build | none | free |
+| Linux desktop — pywebview (`apps/desktop/launch.py`) | 🟡 delivered | syntax-checked; pywebview resolvable from PyPI; window not opened in sandbox (no display) | needs GTK WebKit (`gir1.2-webkit2-4.1`) or Qt backend | none | free |
+| CI (`.github/workflows/build.yml`) | ✅ | test job (77 tests) + APK + Tauri bundles all green on push | artifacts retained 14 days; runs only on the working branch + manual dispatch | GitHub Actions | free tier |
+| iOS app | ❌ P3 | — | needs macOS + Xcode (Tauri icons pre-generated) | — | — |
 
 ## P2/P3 — Not implemented (explicitly)
 Passkey creation · browser extensions · desktop (Tauri) · mobile shells · Google/Dropbox/MEGA/OneDrive/iCloud sync · WebDAV provider · incremental backups · Emergency access · Travel Mode · encrypted sharing links · face/OCR/CLIP · map view · calendar view · kanban/canvas DB views · ENEX/Notion import · i18n (RU/EN) · usage tracker · MCP manager · reproducible builds · independent audit.

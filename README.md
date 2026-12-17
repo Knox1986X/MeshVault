@@ -54,7 +54,9 @@ Requirements: Node ≥ 22.18 (native TS type-stripping for tests). No server, no
 
 ## Run as a native app
 
-**Linux / Zorin** — `python3 apps/desktop/launch.py` (pywebview window around the same build; see [apps/desktop/README.md](apps/desktop/README.md) for .desktop entry and Electron AppImage option).
+**Linux / Zorin** — Rust/Tauri `.deb`/`.AppImage` from CI artifacts, or `python3 apps/desktop/launch.py` (pywebview) (pywebview window around the same build; see [apps/desktop/README.md](apps/desktop/README.md) for .desktop entry and Electron AppImage option).
+
+Every push to the working branch also runs **GitHub Actions** (`.github/workflows/build.yml`): tests → debug APK → Tauri `.deb`/`.AppImage`, downloadable as artifacts from the Actions tab (14-day retention).
 
 **Android** — Capacitor project in `apps/web/android` (`allowBackup=false`, HTTPS scheme so WebCrypto works). Build the APK on your machine (needs Android SDK):
 
