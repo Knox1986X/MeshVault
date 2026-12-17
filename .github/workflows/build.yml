@@ -118,5 +118,5 @@ jobs:
           **Honest status**: CI-built, 77/77 unit tests green, but not yet exercised on a target device (see docs/04-feature-matrix.md).
           NOTES
           gh release create "$GITHUB_REF_NAME" --title "VaultX $GITHUB_REF_NAME" \
-            --notes-file "$NOTES_FILE" out/* \
-            || gh release upload "$GITHUB_REF_NAME" out/* --clobber
+            --notes-file "$NOTES_FILE" ./* \
+            || gh release upload "$GITHUB_REF_NAME" ./* --clobber
