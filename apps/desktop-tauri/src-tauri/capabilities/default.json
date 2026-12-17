@@ -1,6 +1,12 @@
 {
   "identifier": "default",
   "description": "Minimal capability: the main window gets only core permissions, no native plugins",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "updater:default",
+    "opener:allow-open-url"
+  ]
 }

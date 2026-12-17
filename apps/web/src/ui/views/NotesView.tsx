@@ -281,7 +281,13 @@ function GraphModal({ doc, onOpen, onClose }: { doc: ReturnType<typeof useStore>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes, edges]);
 
-  canvasRef.current?.addEventListener('click', () => force((f) => f + 1));
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onClick = () => force((f) => f + 1);
+    canvas.addEventListener('click', onClick);
+    return () => canvas.removeEventListener('click', onClick);
+  }, []);
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -291,7 +297,7 @@ function GraphModal({ doc, onOpen, onClose }: { doc: ReturnType<typeof useStore>
             <div className="modal-title">Knowledge graph</div>
             <div className="modal-sub">{notes.length} notes · {edges.length} links · click a node to open</div>
           </div>
-          <button className="btn ghost icon" onClick={onClose}><Icon name="x" /></button>
+          <button className="btn ghost icon" onClick={onClose} aria-label="Close graph"><Icon name="x" /></button>
         </div>
         <canvas ref={canvasRef} className="graph-canvas"
           onClick={(e) => {

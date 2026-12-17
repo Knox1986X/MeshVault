@@ -64,7 +64,18 @@ jobs:
         with:
           workspaces: apps/desktop-tauri/src-tauri
       - name: Build VaultX (.deb + .AppImage)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            echo "Signing secret not configured — unsigned build (see UPDATER-SETUP.txt)."
+          else
+            jq '.bundle.createUpdaterArtifacts = true' apps/desktop-tauri/src-tauri/tauri.conf.json > /tmp/tauri.conf.json
+            mv /tmp/tauri.conf.json apps/desktop-tauri/src-tauri/tauri.conf.json
+            echo "Updater signing enabled."
+          fi
           set +e
           npm run tauri:build -w @vaultx/desktop-tauri > /tmp/tauri-build.log 2>&1
           code=$?
@@ -78,7 +89,9 @@ jobs:
           name: vaultx-linux
           path: |
             apps/desktop-tauri/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop-tauri/src-tauri/target/release/bundle/deb/*.sig
             apps/desktop-tauri/src-tauri/target/release/bundle/appimage/*.AppImage
+            apps/desktop-tauri/src-tauri/target/release/bundle/appimage/*.sig
           retention-days: 14
 
   release:
@@ -103,19 +116,39 @@ jobs:
             if [ -e "$f" ]; then mv "$f" vaultx-android-debug.apk; fi
           done
           ls -la
+          # signed-update manifest for tauri-plugin-updater (only when CI signing was enabled)
+          SIG_FILE="$(ls ./*.AppImage.sig 2>/dev/null | head -1 || true)"
+          if [ -n "$SIG_FILE" ]; then
+            APPIMAGE="$(basename "${SIG_FILE%.sig}")"
+            jq -n \
+              --arg version "${GITHUB_REF_NAME#v}" \
+              --arg notes "VaultX $GITHUB_REF_NAME" \
+              --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg url "https://github.com/Knox1986X/MeshVault/releases/download/$GITHUB_REF_NAME/$APPIMAGE" \
+              --arg signature "$(cat "$SIG_FILE")" \
+              '{version: $version, notes: $notes, pub_date: $pub_date,
+                platforms: {"linux-x86_64": {signature: $signature, url: $url}}}' > latest.json
+            echo "latest.json generated for $APPIMAGE"
+          else
+            echo "No .AppImage.sig — skipping latest.json (signing secret not set)."
+          fi
           NOTES_FILE="$(mktemp)"
           cat > "$NOTES_FILE" <<'NOTES'
-          VaultX foundation build (M0-M6).
+          VaultX 0.2 — versioned data schema, auto-update, native shells.
 
           **Contents**
           - vaultx-android-debug.apk — Android debug APK (Capacitor, allowBackup=off, HTTPS scheme)
-          - *.deb / *.AppImage — native Linux desktop (Rust/Tauri v2, no plugins, strict CSP)
+          - *.deb / *.AppImage — native Linux desktop (Rust/Tauri v2, strict CSP)
+          - latest.json (when signed) — feed for the in-app updater
 
           **Install**
           - Zorin/Ubuntu: dpkg -i *.deb   OR   chmod +x *.AppImage && ./VaultX.AppImage
           - Android: copy APK to the phone, install allowing "unknown sources"
 
-          **Honest status**: CI-built, 77/77 unit tests green, but not yet exercised on a target device (see docs/04-feature-matrix.md).
+          **Auto-update**: web/PWA updates in-app; desktop checks releases in Settings;
+          the signed Tauri updater activates once the signing secret is configured (UPDATER-SETUP.txt).
+
+          **Honest status**: CI-built, 82/82 unit tests green, not yet exercised on a target device (docs/04-feature-matrix.md).
           NOTES
           gh release create "$GITHUB_REF_NAME" --title "VaultX $GITHUB_REF_NAME" \
             --notes-file "$NOTES_FILE" ./* \

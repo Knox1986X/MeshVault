@@ -4,7 +4,7 @@ import {
   createVault, unlockVault, changeMasterPassword,
   type VaultCryptoHeader, type UnlockedVault, makeAad, seal, open,
 } from '@vaultx/crypto';
-import { createDefaultVault, type VaultDoc } from '@vaultx/vault';
+import { createDefaultVault, loadVaultDoc, type VaultDoc } from '@vaultx/vault';
 import { getState, setState, pushLog, toast, type Settings } from './store.ts';
 import { idbGet, idbSet, idbDelete, idbClear } from './idb.ts';
 
@@ -128,7 +128,8 @@ function aadForDoc(vaultId: string, rev: number): Uint8Array {
 async function openJsonEnvelope(unlocked: UnlockedVault, env: unknown): Promise<VaultDoc> {
   const key = await unlocked.subkey('items');
   const bytes = await open(key, env as never, aadForDoc(unlocked.vaultId, (env as { aadNote?: number }).aadNote ?? 0));
-  return JSON.parse(new TextDecoder().decode(bytes)) as VaultDoc;
+  // validate + migrate: refuses data written by newer builds, repairs damaged containers
+  return loadVaultDoc(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
 /** Seal + write current doc (debounced by caller for keystroke-level edits). */

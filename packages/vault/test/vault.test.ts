@@ -224,3 +224,66 @@ test('wikilinks, backlinks, graph', () => {
   assert.ok(edges.some((e) => e.from === alpha.id && e.to === arch.id));
   assert.ok(edges.some((e) => e.from === arch.id && e.to === alpha.id));
 });
+
+// ---- schema versioning & update comparison ----
+
+import { loadVaultDoc, SCHEMA_VERSION, VaultVersionError, VaultDataError } from '../src/migrate.ts';
+import { compareVersions, isNewer, parseVersion } from '../src/version.ts';
+
+test('loadVaultDoc accepts a current document unchanged', () => {
+  const doc = createDefaultVault();
+  const out = loadVaultDoc(JSON.parse(JSON.stringify(doc)));
+  assert.equal(out.schemaVersion, SCHEMA_VERSION);
+  assert.equal(out.items.length, doc.items.length);
+  assert.equal(out.safes.length, doc.safes.length);
+});
+
+test('loadVaultDoc refuses data from a newer build (fail closed)', () => {
+  const doc = { ...createDefaultVault(), schemaVersion: 99 };
+  assert.throws(() => loadVaultDoc(doc), (e: unknown) => {
+    assert.ok(e instanceof VaultVersionError);
+    assert.match((e as Error).message, /newer version of VaultX/);
+    return true;
+  });
+});
+
+test('loadVaultDoc rejects non-documents', () => {
+  assert.throws(() => loadVaultDoc(null), VaultDataError);
+  assert.throws(() => loadVaultDoc('vault'), VaultDataError);
+  assert.throws(() => loadVaultDoc([1, 2]), VaultDataError);
+  assert.throws(() => loadVaultDoc({ rev: 1 }), VaultDataError);
+  assert.throws(() => loadVaultDoc({ schemaVersion: 1.5 }), VaultDataError);
+});
+
+test('loadVaultDoc repairs damaged containers instead of crashing', () => {
+  const broken = {
+    schemaVersion: 1,
+    rev: 'not-a-number',
+    items: 'corrupted',
+    notes: null,
+    // safes / files / ai / … intentionally missing
+  };
+  const out = loadVaultDoc(broken);
+  assert.equal(out.schemaVersion, 1);
+  assert.equal(out.rev, 0);
+  assert.ok(Array.isArray(out.items) && out.items.length === 0);
+  assert.ok(Array.isArray(out.notes));
+  assert.ok(Array.isArray(out.safes) && out.safes.length > 0); // restored from defaults
+  assert.ok(out.ai && typeof out.ai === 'object');
+  assert.equal(typeof out.updatedAt, 'string');
+});
+
+test('compareVersions / isNewer / parseVersion', () => {
+  assert.equal(compareVersions('0.2.0', '0.1.0'), 1);
+  assert.equal(compareVersions('v0.1.0', '0.1.0'), 0);
+  assert.equal(compareVersions('0.1.9', '0.2.0'), -1);
+  assert.equal(compareVersions('1.0.0', '1.0.1'), -1);
+  assert.equal(compareVersions('garbage', '1.0.0'), null);
+  assert.equal(compareVersions('1.0', '1.0.0'), null);
+  assert.ok(isNewer('0.2.1', '0.2.0'));
+  assert.ok(!isNewer('0.2.0', '0.2.0'));
+  assert.ok(!isNewer('0.1.9', '0.2.0'));
+  assert.ok(!isNewer('broken', '0.2.0'));
+  assert.deepEqual(parseVersion('v1.2.3-beta.1'), [1, 2, 3]);
+  assert.equal(parseVersion('latest'), null);
+});

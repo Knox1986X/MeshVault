@@ -6,6 +6,8 @@
 // webview's IndexedDB, encrypted with keys derived in the page.
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .run(tauri::generate_context!())
         .expect("error while running VaultX");
 }

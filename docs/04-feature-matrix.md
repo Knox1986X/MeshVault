@@ -8,11 +8,11 @@
 | Package | Tests | Status |
 |---|---|---|
 | @vaultx/crypto | 43 | ✅ all green |
-| @vaultx/vault | 13 | ✅ all green |
+| @vaultx/vault | 18 | ✅ all green (incl. schema-versioning) |
 | @vaultx/services | 21 | ✅ all green |
 | @vaultx/web (UI) | 0 automated | 🟡 `tsc --noEmit` 0 errors + `vite build` green + HTTP smoke; **no E2E suite yet** |
 
-Run: `npm test` (root) · `npm run build` (root) · `npx tsc --noEmit` (apps/web)
+Run: `npm test` (root) — **82 tests total** · `npm run build` (root) · `npx tsc --noEmit` (apps/web)
 
 ## P0 — Security & workability
 | Feature | Status | Tests | Limitations / notes | Ext. API | Cost |
@@ -133,6 +133,16 @@ Run: `npm test` (root) · `npm run build` (root) · `npx tsc --noEmit` (apps/web
 | PWA (manifest + shell SW) | ✅ | ❌ | SW registers in prod builds only; offline = app shell (data already local) | no | free |
 
 **Backup blob honesty note:** the current `.vxbackup` container includes the full vault document (items, notes, file *metadata*, automation, AI vault) and supports file blobs in its payload format, but the Security Center button exports doc-only today; exporting all decrypted file blobs into one container is wired in the format, UI wiring for "include files" is P2.
+
+## Updates & versioning
+| Feature | Status | Tests | Limitations | Ext. API | Cost |
+|---|---|---|---|---|---|
+| Data schema versioning (`loadVaultDoc`) | ✅ | 5 tests: newer-build data **fails closed** with a clear message, damaged containers repaired, garbage rejected | deep per-field validation not performed (container-level only) | no | free |
+| Semver compare for release tags | ✅ | 3 tests (incl. `v` prefix, prerelease suffix, junk input) | — | no | free |
+| PWA auto-update (download → banner → user-accepted reload) | ✅ | logic reviewed; **not e2e-tested** (no browser runner available) | production builds only; hourly update check | no | free |
+| Update check in Settings (GitHub Releases, all platforms) | 🟡 implemented | UI paths type-checked; **live network call not exercised in CI** | needs network; 60 req/h unauthenticated per IP | api.github.com | free |
+| Signed Tauri updater (AppImage self-update, latest.json) | 🟡 code + CI ready | Rust compile validated by CI; signing activates when `TAURI_SIGNING_PRIVATE_KEY` secret exists (sandbox token got HTTP 403 writing secrets — see UPDATER-SETUP.txt) | unsigned builds until secret is set; deb package not self-updating (AppImage only) | GitHub Releases | free |
+| Android update guidance | 🟡 | — | sideloaded APKs cannot silent-install (Android security) — app detects releases and opens the download page | api.github.com | free |
 
 ## Platform shells
 | Target | Status | Tests | Limitations | Ext. API | Cost |

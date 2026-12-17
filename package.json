@@ -1,6 +1,6 @@
 {
   "name": "vaultx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "VaultX — personal digital safe: passwords, files, photos, notes, AI configs, backups",

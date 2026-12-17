@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useStore, toast, pushLog } from '../../state/store.ts';
 import { saveSettings, replaceDoc, persistLog, commitDoc } from '../../state/session.ts';
-import { exportEncrypted, importEncrypted, exportBitwardenJson, exportCsv, CSV_EXPORT_WARNING, importBitwardenJson, importCsv } from '@vaultx/vault';
+import { exportEncrypted, importEncrypted, exportBitwardenJson, exportCsv, CSV_EXPORT_WARNING, importBitwardenJson, importCsv, SCHEMA_VERSION } from '@vaultx/vault';
+import { checkForUpdates, checkNativeUpdate, openExternal, type UpdateInfo, type NativeUpdate } from '../../state/updates.ts';
 import { restoreBackup, verifyBackupIntegrity } from '@vaultx/services';
 import { Icon, Modal, Switch } from '../common.tsx';
 
@@ -120,13 +121,20 @@ export default function SettingsView() {
         </div>
       </div>
 
+      <div className="card pad mb">
+        <h3 style={{ fontSize: 14.5, marginBottom: 6 }}>Updates</h3>
+        <div className="small dim mb">
+          VaultX {__APP_VERSION__} · build {__BUILD_ID__} · data schema v{SCHEMA_VERSION}
+        </div>
+        <UpdatesCard />
+      </div>
+
       <div className="card pad">
         <h3 style={{ fontSize: 14.5, marginBottom: 12 }}>About</h3>
         <div className="small dim" style={{ lineHeight: 1.9 }}>
-          VaultX 0.1.0 · zero-knowledge local-first personal digital safe<br />
+          Zero-knowledge local-first personal digital safe<br />
           Crypto: scrypt (RFC 7914) → KEK → DEK → HKDF subkeys · AES-256-GCM with AAD binding<br />
-          Packages: @vaultx/crypto · @vaultx/vault · @vaultx/services — {''}
-          <strong>{typeof window !== 'undefined' ? '77' : ''} unit tests green</strong><br />
+          Packages: @vaultx/crypto · @vaultx/vault · @vaultx/services — unit-tested in CI (see the Actions tab)<br />
           Docs: docs/01-research … 07-threat-model in the repository
         </div>
         <div className="hint" style={{ marginTop: 10 }}>
@@ -147,6 +155,92 @@ function downloadText(text: string, name: string, mime: string): void {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+type UpdateState =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'latest' }
+  | { kind: 'available'; version: string; url: string; notes: string; native: NativeUpdate | null }
+  | { kind: 'installing' }
+  | { kind: 'installed' }
+  | { kind: 'error'; message: string };
+
+function UpdatesCard() {
+  const [state, setState] = useState<UpdateState>({ kind: 'idle' });
+
+  const run = async () => {
+    setState({ kind: 'checking' });
+    try {
+      // signed native updater first (Tauri shell), GitHub releases as universal source
+      const native = await checkNativeUpdate().catch(() => null);
+      if (native) {
+        setState({ kind: 'available', version: native.version, url: '', notes: native.notes, native });
+        return;
+      }
+      const info: UpdateInfo | null = await checkForUpdates();
+      setState(
+        info
+          ? { kind: 'available', version: info.version, url: info.url, notes: info.notes, native: null }
+          : { kind: 'latest' },
+      );
+    } catch (e) {
+      setState({ kind: 'error', message: e instanceof Error ? e.message : 'update check failed' });
+    }
+  };
+
+  const install = async () => {
+    if (state.kind !== 'available' || !state.native) return;
+    setState({ kind: 'installing' });
+    try {
+      await state.native.install();
+      setState({ kind: 'installed' });
+    } catch (e) {
+      setState({ kind: 'error', message: e instanceof Error ? e.message : 'update failed' });
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+      {state.kind === 'idle' && (
+        <button className="btn" onClick={() => void run()}>
+          <Icon name="refresh" size={14} /> Check for updates
+        </button>
+      )}
+      {state.kind === 'checking' && <div className="small dim">Checking the latest release…</div>}
+      {state.kind === 'latest' && (
+        <div className="small" style={{ color: 'var(--ok, #34d399)' }}>
+          ✓ You are on the latest release (v{__APP_VERSION__}).
+        </div>
+      )}
+      {state.kind === 'available' && (
+        <div style={{ display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span className="small">VaultX {state.version} is available.</span>
+          {state.native ? (
+            <button className="btn primary" onClick={() => void install()}>
+              Install update
+            </button>
+          ) : (
+            <button className="btn primary" onClick={() => void openExternal(state.url)}>
+              Open download page
+            </button>
+          )}
+        </div>
+      )}
+      {state.kind === 'installed' && (
+        <div className="small" style={{ color: 'var(--ok, #34d399)' }}>
+          ✓ Update installed — restart VaultX to finish applying it.
+        </div>
+      )}
+      {state.kind === 'installing' && <div className="small dim">Downloading and verifying the signed update…</div>}
+      {state.kind === 'error' && (
+        <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
+          <span className="small" style={{ color: 'var(--danger, #f87171)' }}>Update check failed: {state.message}</span>
+          <button className="btn ghost sm" onClick={() => void run()}>Retry</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ImportModal({ kind, onClose }: { kind: 'vxexport' | 'bitwarden' | 'csv' | 'backup'; onClose: () => void }) {

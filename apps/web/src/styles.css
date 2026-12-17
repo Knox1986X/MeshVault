@@ -496,3 +496,62 @@ p { margin: 0; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .2); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: rgba(148, 163, 184, .35); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- accessibility & update UX ---- */
+
+/* visible keyboard focus everywhere (mouse clicks stay clean) */
+:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+.btn:focus-visible, .icon:focus-visible {
+  outline-offset: 1px;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* honour the OS "reduce motion" setting — no animations for users who ask */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* PWA update banner (rendered by App.tsx) */
+.update-banner {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--bg-elev2);
+  border: 1px solid var(--accent);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+  font-size: 13.5px;
+  max-width: min(92vw, 560px);
+}
+.update-banner .btn {
+  flex-shrink: 0;
+}
+
+/* slim, unobtrusive scrollbars that match the theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-soft) transparent;
+}
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb {
+  background: var(--accent-soft);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-track { background: transparent; }

@@ -1,6 +1,6 @@
 {
   "name": "@vaultx/services",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "VaultX services: search index, automation engine, backup container, sync merge, file store",
   "exports": {
