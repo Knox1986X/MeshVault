@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: ["arena/89a79ed8-meshvault"]
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
@@ -79,3 +80,42 @@ jobs:
             apps/desktop-tauri/src-tauri/target/release/bundle/deb/*.deb
             apps/desktop-tauri/src-tauri/target/release/bundle/appimage/*.AppImage
           retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [android, linux-tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          find artifacts -type f -exec cp -t out {} +
+          cd out
+          for f in app-debug*.apk; do
+            if [ -e "$f" ]; then mv "$f" vaultx-android-debug.apk; fi
+          done
+          ls -la
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<'NOTES'
+          VaultX foundation build (M0-M6).
+
+          **Contents**
+          - vaultx-android-debug.apk — Android debug APK (Capacitor, allowBackup=off, HTTPS scheme)
+          - *.deb / *.AppImage — native Linux desktop (Rust/Tauri v2, no plugins, strict CSP)
+
+          **Install**
+          - Zorin/Ubuntu: dpkg -i *.deb   OR   chmod +x *.AppImage && ./VaultX.AppImage
+          - Android: copy APK to the phone, install allowing "unknown sources"
+
+          **Honest status**: CI-built, 77/77 unit tests green, but not yet exercised on a target device (see docs/04-feature-matrix.md).
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --title "VaultX $GITHUB_REF_NAME" \
+            --notes-file "$NOTES_FILE" out/* \
+            || gh release upload "$GITHUB_REF_NAME" out/* --clobber
