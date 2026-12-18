@@ -130,7 +130,7 @@ export default function AiView() {
 
       {tab === 'models' && (
         <div className="card" style={{ overflow: 'hidden' }}>
-          <table className="table">
+          <div className="table-scroll"><table className="table">
             <thead><tr><th>Model</th><th>Provider</th><th>Context</th><th>Notes</th></tr></thead>
             <tbody>
               {doc.ai.models.map((m) => (
@@ -143,7 +143,7 @@ export default function AiView() {
               ))}
               {!doc.ai.models.length && <tr><td colSpan={4}><Empty icon="database" title="No models catalogued">Add models you use with providers for quick reference.</Empty></td></tr>}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
 

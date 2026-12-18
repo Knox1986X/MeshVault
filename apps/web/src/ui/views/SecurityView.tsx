@@ -112,7 +112,7 @@ export default function SecurityView() {
 
       {report && report.issues.length > 0 && (
         <div className="card mb" style={{ overflow: 'hidden' }}>
-          <table className="table">
+          <div className="table-scroll"><table className="table">
             <thead><tr><th style={{ width: 90 }}>Kind</th><th>Item</th><th>Field</th><th>Detail</th></tr></thead>
             <tbody>
               {report.issues.slice(0, 50).map((issue, i) => (
@@ -128,7 +128,7 @@ export default function SecurityView() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
       {report && !report.issues.length && (
@@ -169,8 +169,8 @@ export default function SecurityView() {
       </div>
 
       <div className="section-title">Security log</div>
-      <div className="card" style={{ overflow: 'hidden', maxHeight: 340 }}>
-        <table className="table">
+      <div className="card" style={{ overflow: 'auto', maxHeight: 340 }}>
+        <div className="table-scroll"><table className="table">
           <thead><tr><th style={{ width: 150 }}>Time</th><th style={{ width: 190 }}>Event</th><th>Detail</th></tr></thead>
           <tbody>
             {s.log.map((l, i) => (
@@ -186,7 +186,7 @@ export default function SecurityView() {
             ))}
             {!s.log.length && <tr><td colSpan={3} className="faint center" style={{ padding: 20 }}>Log is empty</td></tr>}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {pwModal && <ChangePasswordModal onClose={() => setPwModal(false)} />}

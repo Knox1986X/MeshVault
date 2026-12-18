@@ -117,7 +117,7 @@ export default function AutomationView() {
 
       <div className="section-title">Execution log</div>
       <div className="card" style={{ overflow: 'hidden' }}>
-        <table className="table">
+        <div className="table-scroll"><table className="table">
           <thead><tr><th>Time</th><th>Rule</th><th>Action</th><th>Status</th><th>Detail</th></tr></thead>
           <tbody>
             {s.log.filter((l) => l.event.startsWith('automation.')).slice(0, 40).map((l, i) => (
@@ -133,7 +133,7 @@ export default function AutomationView() {
               <tr><td colSpan={5} className="faint center" style={{ padding: 24 }}>No executions yet — use Test on a rule or perform an action that fires a trigger.</td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {editor && <RuleEditor rule={editor} isNew={!doc.automation.some((r) => r.id === editor.id)} onClose={() => setEditor(null)} />}

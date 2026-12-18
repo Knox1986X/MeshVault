@@ -9,10 +9,10 @@
 |---|---|---|
 | @vaultx/crypto | 43 | ✅ all green |
 | @vaultx/vault | 18 | ✅ all green (incl. schema-versioning) |
-| @vaultx/services | 21 | ✅ all green |
+| @vaultx/services | 26 | ✅ all green (incl. ZIP writer) |
 | @vaultx/web (UI) | 0 automated | 🟡 `tsc --noEmit` 0 errors + `vite build` green + HTTP smoke; **no E2E suite yet** |
 
-Run: `npm test` (root) — **82 tests total** · `npm run build` (root) · `npx tsc --noEmit` (apps/web)
+Run: `npm test` (root) — **87 tests total** · `npm run build` (root) · `npx tsc --noEmit` (apps/web)
 
 ## P0 — Security & workability
 | Feature | Status | Tests | Limitations / notes | Ext. API | Cost |
@@ -59,16 +59,18 @@ Run: `npm test` (root) — **82 tests total** · `npm run build` (root) · `npx 
 | SHA-256 dedup (local index) | ✅ | ✅ skip-on-identical + dup groups | hash never leaves device | no | free |
 | Versions + restore | ✅ (meta) | ✅ addFileVersion path | version *content* kept as blob sets | no | free |
 | Trash with 30-day retention + purge | ✅ | ✅ purgeExpired | — | no | free |
-| Views: list / grid / gallery | ✅ | ❌ UI | table view = list mode | no | free |
+| Views: list / grid / gallery | ✅ | 🟡 list verified on device (TECNO Spark Go 2024); grid/gallery build+tsc only | table view = list mode | no | free |
 | Bulk select, move, tag, trash | ✅ | ❌ UI | — | no | free |
 | Preview: image/video/audio/text/pdf | ✅ | ❌ UI | decrypts to object URL in memory | no | free |
 | Download (decrypt → save) | ✅ | ❌ UI | — | no | free |
 | Drag & drop upload | ✅ | ❌ UI | — | no | free |
-| Photos: gallery, albums, favorites, timeline sort | ✅ | ❌ UI | calendar & map views ❌ P2/P3 | no | free |
+| Photos: gallery, albums, favorites, timeline sort | ✅ | ❌ device UI | calendar & map views ❌ P2/P3 | no | free |
+| Gallery v2: date-group timeline + full-screen lightbox (swipe/←→/Esc, videos) | ✅ v0.2.3 | ❌ device UI | LRU decrypt cache (48 object URLs), 4-way concurrent decrypt; no face/place grouping | no | free |
+| Folder export → ZIP (recursive: subfolders + files) | ✅ v0.2.3 | ✅ 5 ZIP unit tests (CRC-32 vector, roundtrip, unicode paths, guards) | **plaintext by design** — modal warns + requires ack checkbox; store-only (no deflate), no ZIP64 (>65 535 entries / >4 GiB throws) | no | free |
 | Similar-image search (pHash) | ❌ P3 | — | needs perceptual hash impl | no | free |
 | Face recognition / OCR / CLIP search | ❌ P3 | — | on-device WASM ML + model downloads; opt-in only | model CDN | free |
 | EXIF metadata editor | ❌ P2 | — | EXIF read partial (dimensions/lastModified) | no | free |
-| Archive/unarchive (zip) | ❌ P2 | — | needs zip lib | no | free |
+| Archive/unarchive (zip) | 🟡 export only | ✅ ZIP writer tests | import-from-zip ❌; writer is store-only (no deflate) | no | free |
 | Resume interrupted uploads | 🟡 partial | — | per-part queue persists until page close; cross-reload resume ❌ | no | free |
 
 ## P1 — Knowledge base
@@ -149,10 +151,10 @@ Run: `npm test` (root) — **82 tests total** · `npm run build` (root) · `npx 
 | Target | Status | Tests | Limitations | Ext. API | Cost |
 |---|---|---|---|---|---|
 | Web PWA (installable) | ✅ | build + tsc + HTTP smoke | SW registers in prod builds | no | free |
-| Android app (Capacitor 8) | ✅ built by CI | GitHub Actions green (gradle + `apksigner verify` + SHA-256 annotation per build); APK artifact uploaded | **install on a real device still failing (HiOS installer hang — being diagnosed)**; signed **release** build when `ANDROID_KEYSTORE_B64` secret exists, ephemeral debug otherwise; `allowBackup=false`, HTTPS scheme; local build: `npm run android:apk -w @vaultx/web` | Android SDK on CI (preinstalled) | free |
+| Android app (Capacitor 8) | ✅ built by CI | GitHub Actions green (gradle + `apksigner verify` + SHA-256 annotation per build); APK artifact uploaded | **installed & running on a real device — user-verified on TECNO Spark Go 2024 (HiOS, Android 14) with screenshots**; in-place *updates* still need the stable signing secret; signed **release** build when `ANDROID_KEYSTORE_B64` secret exists, ephemeral debug otherwise; `allowBackup=false`, HTTPS scheme; local build: `npm run android:apk -w @vaultx/web` | Android SDK on CI (preinstalled) | free |
 | Linux desktop — Rust/Tauri v2 (`apps/desktop-tauri`) | ✅ built by CI | GitHub Actions job green: `.deb` + `.AppImage` artifacts | **binaries not run on a target machine yet**; no plugins (core:default only), strict CSP; source is ~40 lines of Rust around the tested web build | none | free |
 | Linux desktop — pywebview (`apps/desktop/launch.py`) | 🟡 delivered | syntax-checked; pywebview resolvable from PyPI; window not opened in sandbox (no display) | needs GTK WebKit (`gir1.2-webkit2-4.1`) or Qt backend | none | free |
-| CI (`.github/workflows/build.yml`) | ✅ | test job (77 tests) + APK + Tauri bundles all green on push | artifacts retained 14 days; runs only on the working branch + manual dispatch | GitHub Actions | free tier |
+| CI (`.github/workflows/build.yml`) | ✅ | test job (87 tests incl. version-consistency guard) + APK + Tauri bundles all green on push | artifacts retained 14 days; runs only on the working branch + manual dispatch | GitHub Actions | free tier |
 | iOS app | ❌ P3 | — | needs macOS + Xcode (Tauri icons pre-generated) | — | — |
 
 ## P2/P3 — Not implemented (explicitly)
