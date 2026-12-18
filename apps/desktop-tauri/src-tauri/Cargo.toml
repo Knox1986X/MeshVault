@@ -1,6 +1,6 @@
 [package]
 name = "vaultx"
-version = "0.2.1"
+version = "0.2.2"
 description = "VaultX — zero-knowledge personal digital safe"
 edition = "2021"
 authors = ["VaultX project"]
