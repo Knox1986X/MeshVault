@@ -117,15 +117,15 @@ export default function Shell() {
           <button className="btn ghost icon mobile-only" onClick={() => setMobileNav(!mobileNav)} aria-label="Menu">
             <Icon name="menu" />
           </button>
-          <button className="btn ghost icon" onClick={() => void saveSettings({ sidebarCollapsed: !s.settings.sidebarCollapsed })}
-            title="Toggle sidebar" style={{ display: mobileNav ? 'none' : undefined }}>
+          <button className="btn ghost icon desktop-only" onClick={() => void saveSettings({ sidebarCollapsed: !s.settings.sidebarCollapsed })}
+            title="Toggle sidebar" aria-label="Collapse sidebar">
             <Icon name="menu" />
           </button>
           <h2>{TITLES[s.ui.view]}</h2>
           <button className="search-trigger" onClick={() => setUi({ paletteOpen: true })}>
             <Icon name="search" size={14} />
-            Search everything…
-            <span className="kbd" style={{ marginLeft: 'auto' }}>⌘K</span>
+            <span className="search-trigger-label">Search everything…</span>
+            <span className="kbd search-trigger-kbd" style={{ marginLeft: 'auto' }}>⌘K</span>
           </button>
           {saveBadge}
           <button className="btn ghost icon" onClick={() => lock('manual')} title="Lock (⌘L)">
