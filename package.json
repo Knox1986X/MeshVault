@@ -1,0 +1,19 @@
+{
+  "name": "vaultx",
+  "version": "0.2.3",
+  "private": true,
+  "type": "module",
+  "description": "VaultX — personal digital safe: passwords, files, photos, notes, AI configs, backups",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "dev": "npm run dev --workspace @vaultx/web"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

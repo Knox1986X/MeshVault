@@ -1,0 +1,16 @@
+{
+  "name": "@vaultx/services",
+  "version": "0.2.3",
+  "type": "module",
+  "description": "VaultX services: search index, automation engine, backup container, sync merge, file store",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vaultx/crypto": "*",
+    "@vaultx/vault": "*"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}

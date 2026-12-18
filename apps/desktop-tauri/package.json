@@ -1,0 +1,13 @@
+{
+  "name": "@vaultx/desktop-tauri",
+  "version": "0.2.3",
+  "private": true,
+  "description": "VaultX native desktop shell (Rust/Tauri) — Zorin/Linux, Windows, macOS",
+  "scripts": {
+    "icon": "tauri icon app-icon.png",
+    "tauri:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

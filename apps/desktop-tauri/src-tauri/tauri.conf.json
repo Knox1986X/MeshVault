@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "VaultX",
+  "version": "0.2.3",
+  "identifier": "app.vaultx.safe.desktop",
+  "build": {
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "VaultX",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 760,
+        "minHeight": 520
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Utility",
+    "shortDescription": "Zero-knowledge personal digital safe"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5MkUxODNFREU1Q0UzQzQKUldURTQxemVQaGd1V1pKZGc4MkVHUlBUMmMvcjY4RE9pRlYzV1RxeUVybWZkRUhqZ3dtaTQwSS8K",
+      "endpoints": [
+        "https://github.com/Knox1986X/MeshVault/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

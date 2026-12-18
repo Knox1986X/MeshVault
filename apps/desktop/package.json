@@ -1,0 +1,9 @@
+{
+  "name": "@vaultx/desktop",
+  "version": "0.2.3",
+  "private": true,
+  "description": "VaultX desktop launcher (Linux/Zorin) — pywebview window around the web build",
+  "scripts": {
+    "launch": "python3 launch.py"
+  }
+}

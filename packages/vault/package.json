@@ -1,0 +1,15 @@
+{
+  "name": "@vaultx/vault",
+  "version": "0.2.3",
+  "type": "module",
+  "description": "VaultX vault data model: items, safes, history, trash, audit, import/export, notes",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vaultx/crypto": "*"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  }
+}
